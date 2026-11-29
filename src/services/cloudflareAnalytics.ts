@@ -1,13 +1,124 @@
 /**
- * Cloudflare Web Analytics & Schul-Nutzungsmetriken für das HBS App-Portal
- * 100 % DSGVO-konform, cookie-frei, ohne IP-Tracking und ohne Cookie-Banner-Pflicht.
+ * Cloudflare Web Analytics & Geräteübergreifende Schul-Nutzungsmetriken für das HBS App-Portal
+ * - Cloudflare Web Analytics: 100 % cookie-freie Seitenreichweite & Edge-Latenz-Diagnose
+ * - Firestore Portal-Telemetrie: Geräte- & nutzerübergreifende Auswertung im Adminbereich
  */
+
+import { SCHOOL_APPS, EXTERNAL_LINKS } from '../config/apps';
+import { CustomUserApp, formatTeacherName } from '../types/user';
+import {
+  recordToolLaunchToCloud,
+  migrateLegacyLocalToolStatsToCloud,
+} from './firebase';
 
 export const CF_ANALYTICS_TOKEN_STORAGE_KEY = 'hbs_cf_analytics_token';
 export const APP_LAUNCH_STATS_STORAGE_KEY = 'hbs_app_launch_stats_v2';
+export const APP_LAUNCH_MIGRATED_KEY = 'hbs_app_launch_stats_v2_migrated';
 
 // Standard-Token aus Umgebungsvariablen (falls konfiguriert)
 export const DEFAULT_CF_TOKEN = (import.meta as any).env?.VITE_CF_ANALYTICS_TOKEN || '';
+
+export interface ToolLaunchActor {
+  userId?: string;
+  userName?: string;
+}
+
+const TOOL_ID_ALIASES: Record<string, string> = {
+  tafel: 'digitale-tafel',
+  menti: 'menti-hbs',
+  kahoot: 'kahoot-hbs',
+  oncoo: 'hbs-oncoo',
+  gruppen: 'hbs-gruppen-qr',
+  sitzplan: 'hbs-sitzplan',
+  ablage: 'schul-ablage',
+  files: 'schul-ablage',
+  handbuch: 'kollegiums-handbuch',
+  tipswitch: 'tip-matching',
+};
+
+const LAUNCH_DEDUP_WINDOW_MS = 1500;
+const recentLaunchTimestamps = new Map<string, number>();
+let legacyMigrationPromise: Promise<void> | null = null;
+
+/**
+ * Normalisiert interne Hash-/View-IDs auf kanonische App-IDs aus SCHOOL_APPS / EXTERNAL_LINKS
+ */
+export function normalizeToolId(rawAppId: string): string {
+  const cleaned = String(rawAppId || '').trim();
+  if (!cleaned) return 'unknown';
+  return TOOL_ID_ALIASES[cleaned] || cleaned;
+}
+
+/**
+ * Ermittelt den aktuellen Nutzerkontext (explizit übergeben oder aus dem aktiven Login-Status)
+ */
+function resolveLaunchActor(actor?: ToolLaunchActor): { userId: string; userName: string } {
+  if (actor?.userId && actor?.userName) {
+    return { userId: actor.userId, userName: actor.userName };
+  }
+
+  if (typeof window !== 'undefined') {
+    try {
+      const savedUserRaw = localStorage.getItem('hbs_current_portal_user_v1');
+      if (savedUserRaw) {
+        const parsed = JSON.parse(savedUserRaw);
+        if (parsed?.id) {
+          return {
+            userId: String(parsed.id),
+            userName: formatTeacherName(parsed) || parsed.name || 'Kollege',
+          };
+        }
+      }
+      if (localStorage.getItem('hbs_guest_portal_mode_v1') === 'true') {
+        return { userId: 'guest', userName: 'Tafel-Gast' };
+      }
+    } catch {
+      // ignore storage read errors
+    }
+  }
+
+  return {
+    userId: actor?.userId || 'unbekannt',
+    userName: actor?.userName || 'Unbekannt',
+  };
+}
+
+/**
+ * Löst Anzeigename & Kategorie eines Tools anhand der kanonischen ID auf
+ */
+export function resolveToolDisplayInfo(
+  toolId: string,
+  customApps: CustomUserApp[] = []
+): { id: string; title: string; categoryLabel: string } {
+  const canonicalId = normalizeToolId(toolId);
+
+  const schoolApp = SCHOOL_APPS.find((a) => a.id === canonicalId);
+  if (schoolApp) {
+    const categoryLabel =
+      schoolApp.category === 'unterricht'
+        ? 'Unterricht'
+        : schoolApp.category === 'verwaltung'
+          ? 'Verwaltung'
+          : 'Kollegium';
+    return { id: canonicalId, title: schoolApp.shortTitle || schoolApp.title, categoryLabel };
+  }
+
+  const extLink = EXTERNAL_LINKS.find((l) => l.id === canonicalId);
+  if (extLink) {
+    return { id: canonicalId, title: `${extLink.title} (${extLink.subtitle.split(',')[0]})`, categoryLabel: 'Schulportal' };
+  }
+
+  const customApp = customApps.find((c) => c.id === canonicalId);
+  if (customApp) {
+    return { id: canonicalId, title: customApp.title, categoryLabel: 'Eigener Link' };
+  }
+
+  if (canonicalId.startsWith('custom-')) {
+    return { id: canonicalId, title: 'Persönlicher Kollegiums-Link', categoryLabel: 'Eigener Link' };
+  }
+
+  return { id: canonicalId, title: canonicalId, categoryLabel: 'Tool' };
+}
 
 /**
  * Holt den gespeicherten Cloudflare Analytics Beacon Token
@@ -68,27 +179,98 @@ export function initCloudflareWebAnalytics(overrideToken?: string): boolean {
 }
 
 /**
- * Registriert den Start einer Schul-App für die schulinterne Nutzungsstatistik (100 % anonym & lokal)
+ * Überträgt einmalig bestehende lokale Tool-Altdaten (hbs_app_launch_stats_v2)
+ * in die globale Firestore-Statistik, damit bisherige Nutzungswerte erhalten bleiben.
  */
-export function recordAppLaunch(appId: string): void {
+export async function migrateLegacyAppStatsIfNeeded(): Promise<void> {
   if (typeof window === 'undefined') return;
-  try {
-    const raw = localStorage.getItem(APP_LAUNCH_STATS_STORAGE_KEY);
-    const data: { total: number; apps: Record<string, number> } = raw 
-      ? JSON.parse(raw) 
-      : { total: 0, apps: {} };
+  if (legacyMigrationPromise) return legacyMigrationPromise;
 
-    data.total = (data.total || 0) + 1;
-    data.apps[appId] = (data.apps[appId] || 0) + 1;
+  legacyMigrationPromise = (async () => {
+    try {
+      if (localStorage.getItem(APP_LAUNCH_MIGRATED_KEY) === 'true') return;
+      const raw = localStorage.getItem(APP_LAUNCH_STATS_STORAGE_KEY);
+      if (!raw) {
+        localStorage.setItem(APP_LAUNCH_MIGRATED_KEY, 'true');
+        return;
+      }
 
-    localStorage.setItem(APP_LAUNCH_STATS_STORAGE_KEY, JSON.stringify(data));
-  } catch (e) {
-    console.warn('Fehler beim Aufzeichnen des App-Starts:', e);
-  }
+      const parsed = JSON.parse(raw);
+      const rawApps: Record<string, number> =
+        parsed && typeof parsed === 'object' && parsed.apps && typeof parsed.apps === 'object'
+          ? parsed.apps
+          : {};
+
+      const normalizedApps: Record<string, number> = {};
+      Object.entries(rawApps).forEach(([appId, count]) => {
+        if (typeof count !== 'number' || count <= 0) return;
+        const canonicalId = normalizeToolId(appId);
+        normalizedApps[canonicalId] = (normalizedApps[canonicalId] || 0) + count;
+      });
+
+      if (Object.keys(normalizedApps).length === 0) {
+        localStorage.setItem(APP_LAUNCH_MIGRATED_KEY, 'true');
+        return;
+      }
+
+      const ok = await migrateLegacyLocalToolStatsToCloud(normalizedApps);
+      if (ok) {
+        localStorage.setItem(APP_LAUNCH_MIGRATED_KEY, 'true');
+      }
+    } catch (e) {
+      console.warn('Fehler bei der Migration lokaler App-Altdaten:', e);
+    } finally {
+      legacyMigrationPromise = null;
+    }
+  })();
+
+  return legacyMigrationPromise;
 }
 
 /**
- * Holt aggregierte App-Nutzungsstatistiken
+ * Registriert den Start einer Schul-App geräte- und nutzerübergreifend in Firestore
+ * (inkl. lokalem Backup und Schutz gegen Doppelzählungen im 1,5s-Fenster).
+ */
+export function recordAppLaunch(appId: string, actor?: ToolLaunchActor): void {
+  if (typeof window === 'undefined') return;
+
+  const canonicalId = normalizeToolId(appId);
+  if (!canonicalId || canonicalId === 'unknown') return;
+
+  const resolvedActor = resolveLaunchActor(actor);
+  const dedupKey = `${resolvedActor.userId}::${canonicalId}`;
+  const now = Date.now();
+  const lastRecorded = recentLaunchTimestamps.get(dedupKey) || 0;
+  if (now - lastRecorded < LAUNCH_DEDUP_WINDOW_MS) {
+    return;
+  }
+  recentLaunchTimestamps.set(dedupKey, now);
+
+  // Lokales Backup weiterhin aktualisieren
+  try {
+    const raw = localStorage.getItem(APP_LAUNCH_STATS_STORAGE_KEY);
+    const data: { total: number; apps: Record<string, number> } = raw
+      ? JSON.parse(raw)
+      : { total: 0, apps: {} };
+
+    data.total = (data.total || 0) + 1;
+    data.apps[canonicalId] = (data.apps[canonicalId] || 0) + 1;
+
+    localStorage.setItem(APP_LAUNCH_STATS_STORAGE_KEY, JSON.stringify(data));
+  } catch (e) {
+    console.warn('Fehler beim lokalen Aufzeichnen des App-Starts:', e);
+  }
+
+  // Geräte- & nutzerübergreifend in Firestore speichern
+  void recordToolLaunchToCloud({
+    toolId: canonicalId,
+    userId: resolvedActor.userId,
+    userName: resolvedActor.userName,
+  });
+}
+
+/**
+ * Holt lokale Backup-App-Nutzungsstatistiken (primär wird im Adminbereich Firestore genutzt)
  */
 export function getAppLaunchStats(): { total: number; apps: Record<string, number> } {
   if (typeof window === 'undefined') return { total: 0, apps: {} };
@@ -112,6 +294,7 @@ export function getAppLaunchStats(): { total: number; apps: Record<string, numbe
 export function resetAppLaunchStats(): void {
   if (typeof window === 'undefined') return;
   localStorage.removeItem(APP_LAUNCH_STATS_STORAGE_KEY);
+  localStorage.setItem(APP_LAUNCH_MIGRATED_KEY, 'true');
 }
 
 /**

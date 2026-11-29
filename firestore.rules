@@ -21,6 +21,9 @@ rules_version = '2';
 //       mentiPresentations, activeMentiSession, kahootGames,
 //       activeKahootSession, oncooSessions, activeOncooSession,
 //       activeGruppenSession, updatedAt)
+//     - 'portal_analytics': PortalAnalyticsData (totalLogins, teacherLogins,
+//       adminLogins, guestLogins, totalToolLaunches, userLogins, toolCounts,
+//       lastUsedAtByTool, userToolUsage, updatedAt)
 //     - 'hbs_feature_requests': { items: list<FeatureRequest>, updatedAt: number }
 //     - 'shared_board': { sharedBoard: SharedBoardPayload }
 //     - 'live_poll': { livePoll?, 'livePoll.votes'?, 'livePoll.updatedAt'?,
@@ -525,6 +528,40 @@ service cloud.firestore {
              (!('updatedAt' in affected) || optNum(data, 'updatedAt'));
     }
 
+    function portalAnalyticsAllowedFields() {
+      return [
+        'totalLogins', 'teacherLogins', 'adminLogins', 'guestLogins',
+        'totalToolLaunches', 'userLogins', 'toolCounts',
+        'lastUsedAtByTool', 'userToolUsage', 'updatedAt'
+      ];
+    }
+
+    function isValidPortalAnalyticsFields(data) {
+      return optNumRange(data, 'totalLogins', 0, 10000000) &&
+             optNumRange(data, 'teacherLogins', 0, 10000000) &&
+             optNumRange(data, 'adminLogins', 0, 10000000) &&
+             optNumRange(data, 'guestLogins', 0, 10000000) &&
+             optNumRange(data, 'totalToolLaunches', 0, 100000000) &&
+             optMap(data, 'userLogins', 300) &&
+             optMap(data, 'toolCounts', 200) &&
+             optMap(data, 'lastUsedAtByTool', 200) &&
+             optMap(data, 'userToolUsage', 300) &&
+             optNum(data, 'updatedAt');
+    }
+
+    function isValidPortalAnalyticsCreate(data) {
+      return data.keys().size() >= 1 &&
+             data.keys().size() <= 10 &&
+             hasOnlyAllowedFields(portalAnalyticsAllowedFields()) &&
+             isValidPortalAnalyticsFields(data);
+    }
+
+    function isValidPortalAnalyticsUpdate(data) {
+      let affected = data.diff(resource.data).affectedKeys();
+      return affected.hasOnly(portalAnalyticsAllowedFields()) &&
+             isValidPortalAnalyticsFields(data);
+    }
+
     function isValidFeatureRequestsDocCreate(data) {
       return data.keys().size() <= 2 &&
              hasOnlyAllowedFields(['items', 'updatedAt']) &&
@@ -786,6 +823,7 @@ service cloud.firestore {
 
     function isValidAppPortalDocCreate(docId, data) {
       return (docId == 'portal_data' && isValidPortalDataCreate(data)) ||
+             (docId == 'portal_analytics' && isValidPortalAnalyticsCreate(data)) ||
              (docId == 'hbs_feature_requests' && isValidFeatureRequestsDocCreate(data)) ||
              (docId == 'shared_board' && isValidSharedBoardDocCreate(data)) ||
              (docId == 'live_poll' && isValidLivePollDocCreate(data)) ||
@@ -797,6 +835,7 @@ service cloud.firestore {
 
     function isValidAppPortalDocUpdate(docId, data) {
       return (docId == 'portal_data' && isValidPortalDataUpdate(data)) ||
+             (docId == 'portal_analytics' && isValidPortalAnalyticsUpdate(data)) ||
              (docId == 'hbs_feature_requests' && isValidFeatureRequestsDocUpdate(data)) ||
              (docId == 'shared_board' && isValidSharedBoardDocUpdate(data)) ||
              (docId == 'live_poll' && isValidLivePollDocUpdate(data)) ||

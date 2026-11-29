@@ -11,6 +11,7 @@ import {
   Lock
 } from 'lucide-react';
 import { SchoolApp } from '../config/apps';
+import { recordAppLaunch } from '../services/cloudflareAnalytics';
 
 interface FloatingDockProps {
   onOpenQuickTools: () => void;
@@ -209,7 +210,10 @@ export const FloatingDock: React.FC<FloatingDockProps> = ({
             <DockItem
               icon={<Coffee className="w-5 h-5 text-hbs-teal-deep" />}
               label="Getränkefundus Lehrerzimmer"
-              onClick={() => window.open(getraenkeApp.url, '_blank')}
+              onClick={() => {
+                recordAppLaunch(getraenkeApp.id);
+                window.open(getraenkeApp.url, '_blank');
+              }}
             />
           )}
 
@@ -218,7 +222,10 @@ export const FloatingDock: React.FC<FloatingDockProps> = ({
             <DockItem
               icon={<CalendarDays className="w-5 h-5 text-hbs-blue-deep" />}
               label="Vertretungsstatistik & AZV"
-              onClick={() => window.open(vertretungApp.url, '_blank')}
+              onClick={() => {
+                recordAppLaunch(vertretungApp.id);
+                window.open(vertretungApp.url, '_blank');
+              }}
             />
           )}
 

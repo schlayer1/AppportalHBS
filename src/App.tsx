@@ -162,12 +162,16 @@ export default function App() {
     }
   }, [isGuest, viewMode]);
 
-  // Track app usage when dedicated tool view is active (100% cookie-free & anonymized)
+  // Track app usage when dedicated tool view is active (cross-device & user-attributed in Firestore)
   useEffect(() => {
+    if (!isAuthenticated) return;
     if (viewMode === 'tafel' || viewMode === 'kahoot' || viewMode === 'menti' || viewMode === 'oncoo' || viewMode === 'gruppen' || viewMode === 'sitzplan' || viewMode === 'ablage' || viewMode === 'html-werkstatt') {
-      recordAppLaunch(viewMode);
+      recordAppLaunch(viewMode, {
+        userId: currentUser?.id || (isGuest ? 'guest' : 'unbekannt'),
+        userName: currentUser ? formatTeacherName(currentUser) : isGuest ? 'Tafel-Gast' : 'Unbekannt',
+      });
     }
-  }, [viewMode]);
+  }, [isAuthenticated, viewMode, currentUser, isGuest]);
 
   // Synchronize preferred portal view from user profile if saved in cloud
   useEffect(() => {
@@ -352,6 +356,12 @@ export default function App() {
         setViewMode('html-werkstatt');
       } else if (hash === '#handbuch') {
         setIsHandbookOpen(true);
+        if (isAuthenticated) {
+          recordAppLaunch('kollegiums-handbuch', {
+            userId: currentUser?.id || (isGuest ? 'guest' : 'unbekannt'),
+            userName: currentUser ? formatTeacherName(currentUser) : isGuest ? 'Tafel-Gast' : 'Unbekannt',
+          });
+        }
         try {
           window.history.replaceState(null, '', window.location.pathname + window.location.search);
         } catch {

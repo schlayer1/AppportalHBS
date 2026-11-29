@@ -13,8 +13,10 @@ import {
   StatistikSyncSummary,
   syncTeachersFromVertretungsstatistik, 
   MASTER_ADMIN_PIN, 
-  getCachedPortalData 
+  getCachedPortalData,
+  recordPortalLoginToCloud
 } from '../services/firebase';
+import { migrateLegacyAppStatsIfNeeded } from '../services/cloudflareAnalytics';
 import { MentiPresentation, MentiLiveSession } from '../types/mentiTypes';
 import { DEFAULT_MENTI_TEMPLATES } from '../data/defaultMentiTemplates';
 import { KahootGame, KahootLiveSession } from '../types/kahootTypes';
@@ -226,6 +228,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     };
     init();
+    void migrateLegacyAppStatsIfNeeded();
 
     // Real-time Firestore sync: updates from iMac immediately appear on iPhone and vice-versa
     const unsubscribePortal = subscribeToPortalData((cloudData) => {
@@ -287,6 +290,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       localStorage.setItem(AUTH_USER_KEY, JSON.stringify(updatedUser));
       localStorage.removeItem(AUTH_GUEST_KEY);
       localStorage.setItem('hbs_portal_auth', 'true');
+      void recordPortalLoginToCloud({
+        userId: updatedUser.id,
+        userName: formatTeacherName(updatedUser) || updatedUser.name,
+        role: updatedUser.role,
+        loginType: 'teacher',
+      });
       return true;
     }
     return false;
@@ -309,6 +318,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       localStorage.setItem(AUTH_USER_KEY, JSON.stringify(adminUser));
       localStorage.removeItem(AUTH_GUEST_KEY);
       localStorage.setItem('hbs_portal_auth', 'true');
+      void recordPortalLoginToCloud({
+        userId: adminUser.id,
+        userName: adminUser.name,
+        role: 'admin',
+        loginType: 'admin',
+      });
       return true;
     }
     return false;
@@ -321,6 +336,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     localStorage.removeItem(AUTH_USER_KEY);
     localStorage.setItem(AUTH_GUEST_KEY, 'true');
     localStorage.setItem('hbs_portal_auth', 'true');
+    void recordPortalLoginToCloud({
+      userId: 'guest',
+      userName: 'Tafel-Gast',
+      loginType: 'guest',
+    });
   }, []);
 
   // Logout

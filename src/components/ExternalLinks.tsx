@@ -1,6 +1,7 @@
 import React from 'react';
 import { ExternalLink as ExternalLinkIcon, GraduationCap, School, CloudSun } from 'lucide-react';
 import { ExternalLink } from '../config/apps';
+import { recordAppLaunch } from '../services/cloudflareAnalytics';
 
 interface ExternalLinksProps {
   links: ExternalLink[];
@@ -36,6 +37,7 @@ export const ExternalLinks: React.FC<ExternalLinksProps> = ({ links }) => {
             <a
               key={item.id}
               href={item.url}
+              onClick={() => recordAppLaunch(item.id)}
               target="_blank"
               rel="noopener noreferrer"
               className="group relative bg-white/95 backdrop-blur-xl rounded-2xl p-4 sm:p-5 border border-slate-200/90 hover:border-hbs-blue/50 shadow-sm hover:shadow-md active:scale-[0.98] transition-all duration-200 flex items-center justify-between gap-3 overflow-hidden shadow-[inset_0_1px_1px_0_rgba(255,255,255,1)]"

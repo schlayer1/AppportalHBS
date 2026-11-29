@@ -11,12 +11,14 @@ import {
   Users,
   Eye,
   EyeOff,
-  Shield
+  Shield,
+  LogIn
 } from 'lucide-react';
 import { PORTAL_CONFIG } from '../config/apps';
 import { useAuth } from '../context/AuthContext';
 import { formatTeacherName } from '../types/user';
-import { getCurrentSchoolYear } from '../services/firebase';
+import { getCurrentSchoolYear, subscribeToPortalAnalytics } from '../services/firebase';
+import { EMPTY_PORTAL_ANALYTICS } from '../types/analyticsTypes';
 
 interface PasswordGateProps {
   onAuthenticated: () => void;
@@ -46,7 +48,15 @@ export const PasswordGate: React.FC<PasswordGateProps> = ({
   const [showAdminPin, setShowAdminPin] = useState<boolean>(false);
   const [hasError, setHasError] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string>('');
+  const [totalLogins, setTotalLogins] = useState<number>(EMPTY_PORTAL_ANALYTICS.totalLogins);
   const pinInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const unsub = subscribeToPortalAnalytics((data) => {
+      setTotalLogins(data.totalLogins || 0);
+    });
+    return () => unsub();
+  }, []);
 
   // Active teachers in current school year (excluding Schulleitung)
   const activeTeachers = useMemo(() => {
@@ -421,15 +431,25 @@ export const PasswordGate: React.FC<PasswordGateProps> = ({
           )}
 
           {/* Footer Security Badges */}
-          <div className="mt-6 pt-4 border-t border-slate-100 flex items-center justify-center gap-4 text-[11px] font-semibold text-hbs-slate-muted">
+          <div className="mt-6 pt-4 border-t border-slate-100 flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 text-[11px] font-semibold text-hbs-slate-muted">
             <span className="flex items-center gap-1">
               <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
               <span>Firebase Cloud Sync</span>
             </span>
-            <span>•</span>
+            <span className="text-slate-300">•</span>
             <span className="flex items-center gap-1">
               <Users className="w-3.5 h-3.5 text-hbs-blue" />
               <span>{activeTeachers.length} aktive Lehrkräfte</span>
+            </span>
+            <span className="text-slate-300">•</span>
+            <span
+              className="flex items-center gap-1"
+              title="Alle bisherigen persönlichen Anmeldungen im HBS App-Portal (Kollegium & Admin)"
+            >
+              <LogIn className="w-3.5 h-3.5 text-hbs-teal" />
+              <span className="tabular-nums">
+                {totalLogins.toLocaleString('de-DE')} {totalLogins === 1 ? 'Login' : 'Logins'}
+              </span>
             </span>
           </div>
 

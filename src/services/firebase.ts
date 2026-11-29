@@ -13,10 +13,12 @@ import {
   onSnapshot,
   arrayUnion,
   runTransaction,
+  increment,
   Firestore
 } from 'firebase/firestore';
 import { PortalUser, TeacherGender, UserPreferences, SavedBoardTemplate } from '../types/user';
 import { FeatureRequest, RequestStatus } from '../types/requestTypes';
+import { EMPTY_PORTAL_ANALYTICS, PortalAnalyticsData } from '../types/analyticsTypes';
 
 // Official Firebase Project Config provided for App-Portal Integration (terminkalender-7f269)
 export const DEFAULT_FIREBASE_CONFIG = {
@@ -44,6 +46,7 @@ export const MASTER_ADMIN_PIN = "Year2003?!%";
 // Dedicated Collections under terminkalender-7f269 to avoid interference with existing collections
 export const PORTAL_COLLECTION = "hbs_appportal";
 export const PORTAL_DATA_DOC = "portal_data";
+export const PORTAL_ANALYTICS_DOC = "portal_analytics";
 export const REQUESTS_COLLECTION = "hbs_feature_requests";
 
 function createPersistentFirestore(firebaseApp: FirebaseApp): Firestore {
@@ -2058,5 +2061,338 @@ export const claimGruppenSlotInCloud = async (
   }
   return result;
 };
+
+// =========================================================
+// PORTAL ANALYTICS: LOGIN COUNTER & CROSS-DEVICE TOOL USAGE
+// =========================================================
+
+const PORTAL_ANALYTICS_CACHE_KEY = "hbs_portal_analytics_cache_v1";
+
+export const toSafeAnalyticsKey = (raw: string): string => {
+  const cleaned = String(raw || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, '_');
+  return cleaned || 'unknown';
+};
+
+export const normalizePortalAnalytics = (raw: any): PortalAnalyticsData => {
+  if (!raw || typeof raw !== 'object') {
+    return { ...EMPTY_PORTAL_ANALYTICS };
+  }
+  return {
+    totalLogins: typeof raw.totalLogins === 'number' ? raw.totalLogins : 0,
+    teacherLogins: typeof raw.teacherLogins === 'number' ? raw.teacherLogins : 0,
+    adminLogins: typeof raw.adminLogins === 'number' ? raw.adminLogins : 0,
+    guestLogins: typeof raw.guestLogins === 'number' ? raw.guestLogins : 0,
+    totalToolLaunches: typeof raw.totalToolLaunches === 'number' ? raw.totalToolLaunches : 0,
+    userLogins: raw.userLogins && typeof raw.userLogins === 'object' ? raw.userLogins : {},
+    toolCounts: raw.toolCounts && typeof raw.toolCounts === 'object' ? raw.toolCounts : {},
+    lastUsedAtByTool: raw.lastUsedAtByTool && typeof raw.lastUsedAtByTool === 'object' ? raw.lastUsedAtByTool : {},
+    userToolUsage: raw.userToolUsage && typeof raw.userToolUsage === 'object' ? raw.userToolUsage : {},
+    updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : 0,
+  };
+};
+
+export const getCachedPortalAnalytics = (): PortalAnalyticsData => {
+  try {
+    const raw = localStorage.getItem(PORTAL_ANALYTICS_CACHE_KEY);
+    if (raw) {
+      return normalizePortalAnalytics(JSON.parse(raw));
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return { ...EMPTY_PORTAL_ANALYTICS };
+};
+
+export const setCachedPortalAnalytics = (data: PortalAnalyticsData): void => {
+  try {
+    localStorage.setItem(PORTAL_ANALYTICS_CACHE_KEY, JSON.stringify(data));
+  } catch {
+    // ignore storage errors
+  }
+};
+
+export const loadPortalAnalyticsFromCloud = async (): Promise<PortalAnalyticsData> => {
+  const cached = getCachedPortalAnalytics();
+  if (!db) return cached;
+
+  try {
+    const analyticsRef = doc(db, PORTAL_COLLECTION, PORTAL_ANALYTICS_DOC);
+    const snap = await getDoc(analyticsRef);
+    if (snap.exists()) {
+      const normalized = normalizePortalAnalytics(snap.data());
+      setCachedPortalAnalytics(normalized);
+      return normalized;
+    }
+  } catch (err) {
+    console.warn("Firestore portal analytics load error:", err);
+  }
+  return cached;
+};
+
+export const subscribeToPortalAnalytics = (
+  callback: (data: PortalAnalyticsData) => void
+): (() => void) => {
+  const cached = getCachedPortalAnalytics();
+  callback(cached);
+
+  if (!db) {
+    return () => {};
+  }
+
+  try {
+    const analyticsRef = doc(db, PORTAL_COLLECTION, PORTAL_ANALYTICS_DOC);
+    return onSnapshot(
+      analyticsRef,
+      (snap) => {
+        if (snap.exists()) {
+          const normalized = normalizePortalAnalytics(snap.data());
+          setCachedPortalAnalytics(normalized);
+          callback(normalized);
+        } else {
+          callback({ ...EMPTY_PORTAL_ANALYTICS });
+        }
+      },
+      (err) => {
+        console.warn("Firestore portal analytics onSnapshot error:", err);
+      }
+    );
+  } catch (err) {
+    console.warn("Could not subscribe to portal analytics:", err);
+    return () => {};
+  }
+};
+
+export const recordPortalLoginToCloud = async (params: {
+  userId: string;
+  userName: string;
+  role?: 'teacher' | 'admin';
+  loginType: 'teacher' | 'admin' | 'guest';
+}): Promise<void> => {
+  const now = Date.now();
+  const safeUserId = toSafeAnalyticsKey(params.userId);
+  const isRealLogin = params.loginType === 'teacher' || params.loginType === 'admin';
+
+  // Optimistic local cache update
+  const cached = getCachedPortalAnalytics();
+  if (isRealLogin) {
+    cached.totalLogins = (cached.totalLogins || 0) + 1;
+    if (params.loginType === 'admin') {
+      cached.adminLogins = (cached.adminLogins || 0) + 1;
+    } else {
+      cached.teacherLogins = (cached.teacherLogins || 0) + 1;
+    }
+    const prevUser = cached.userLogins[safeUserId];
+    cached.userLogins[safeUserId] = {
+      userId: params.userId,
+      userName: params.userName,
+      role: params.role,
+      count: (prevUser?.count || 0) + 1,
+      lastLoginAt: now,
+    };
+  } else {
+    cached.guestLogins = (cached.guestLogins || 0) + 1;
+  }
+  cached.updatedAt = now;
+  setCachedPortalAnalytics(cached);
+
+  if (!db) return;
+
+  try {
+    const analyticsRef = doc(db, PORTAL_COLLECTION, PORTAL_ANALYTICS_DOC);
+    if (isRealLogin) {
+      await setDoc(
+        analyticsRef,
+        {
+          totalLogins: increment(1),
+          ...(params.loginType === 'admin'
+            ? { adminLogins: increment(1) }
+            : { teacherLogins: increment(1) }),
+          userLogins: {
+            [safeUserId]: {
+              userId: params.userId,
+              userName: params.userName,
+              ...(params.role ? { role: params.role } : {}),
+              count: increment(1),
+              lastLoginAt: now,
+            },
+          },
+          updatedAt: now,
+        },
+        { merge: true }
+      );
+    } else {
+      await setDoc(
+        analyticsRef,
+        {
+          guestLogins: increment(1),
+          updatedAt: now,
+        },
+        { merge: true }
+      );
+    }
+  } catch (err) {
+    console.warn("Firestore login counter write error:", err);
+  }
+};
+
+export const recordToolLaunchToCloud = async (params: {
+  toolId: string;
+  userId: string;
+  userName: string;
+}): Promise<void> => {
+  const now = Date.now();
+  const safeToolId = toSafeAnalyticsKey(params.toolId);
+  const safeUserId = toSafeAnalyticsKey(params.userId);
+
+  // Optimistic local cache update
+  const cached = getCachedPortalAnalytics();
+  cached.totalToolLaunches = (cached.totalToolLaunches || 0) + 1;
+  cached.toolCounts[safeToolId] = (cached.toolCounts[safeToolId] || 0) + 1;
+  cached.lastUsedAtByTool[safeToolId] = now;
+  const prevUserUsage = cached.userToolUsage[safeUserId] || {
+    userId: params.userId,
+    userName: params.userName,
+    totalStarts: 0,
+    tools: {},
+    lastActivityAt: now,
+  };
+  cached.userToolUsage[safeUserId] = {
+    userId: params.userId,
+    userName: params.userName,
+    totalStarts: (prevUserUsage.totalStarts || 0) + 1,
+    tools: {
+      ...(prevUserUsage.tools || {}),
+      [safeToolId]: ((prevUserUsage.tools || {})[safeToolId] || 0) + 1,
+    },
+    lastActivityAt: now,
+  };
+  cached.updatedAt = now;
+  setCachedPortalAnalytics(cached);
+
+  if (!db) return;
+
+  try {
+    const analyticsRef = doc(db, PORTAL_COLLECTION, PORTAL_ANALYTICS_DOC);
+    await setDoc(
+      analyticsRef,
+      {
+        totalToolLaunches: increment(1),
+        toolCounts: {
+          [safeToolId]: increment(1),
+        },
+        lastUsedAtByTool: {
+          [safeToolId]: now,
+        },
+        userToolUsage: {
+          [safeUserId]: {
+            userId: params.userId,
+            userName: params.userName,
+            totalStarts: increment(1),
+            tools: {
+              [safeToolId]: increment(1),
+            },
+            lastActivityAt: now,
+          },
+        },
+        updatedAt: now,
+      },
+      { merge: true }
+    );
+  } catch (err) {
+    console.warn("Firestore tool usage write error:", err);
+  }
+};
+
+export const migrateLegacyLocalToolStatsToCloud = async (
+  appsMap: Record<string, number>
+): Promise<boolean> => {
+  const entries = Object.entries(appsMap).filter(([, count]) => typeof count === 'number' && count > 0);
+  if (entries.length === 0) return true;
+
+  const totalToAdd = entries.reduce((sum, [, count]) => sum + count, 0);
+  const now = Date.now();
+  const safeLegacyUserId = 'legacy_local';
+  const legacyUserName = 'Altdaten (Geräte-Import)';
+
+  // Update local cache
+  const cached = getCachedPortalAnalytics();
+  cached.totalToolLaunches = (cached.totalToolLaunches || 0) + totalToAdd;
+  const prevLegacy = cached.userToolUsage[safeLegacyUserId] || {
+    userId: safeLegacyUserId,
+    userName: legacyUserName,
+    totalStarts: 0,
+    tools: {},
+    lastActivityAt: now,
+  };
+  const nextLegacyTools: Record<string, number> = { ...(prevLegacy.tools || {}) };
+  entries.forEach(([toolId, count]) => {
+    const safeToolId = toSafeAnalyticsKey(toolId);
+    cached.toolCounts[safeToolId] = (cached.toolCounts[safeToolId] || 0) + count;
+    nextLegacyTools[safeToolId] = (nextLegacyTools[safeToolId] || 0) + count;
+  });
+  cached.userToolUsage[safeLegacyUserId] = {
+    userId: safeLegacyUserId,
+    userName: legacyUserName,
+    totalStarts: (prevLegacy.totalStarts || 0) + totalToAdd,
+    tools: nextLegacyTools,
+    lastActivityAt: now,
+  };
+  cached.updatedAt = now;
+  setCachedPortalAnalytics(cached);
+
+  if (!db) return false;
+
+  try {
+    const toolCountIncrements: Record<string, any> = {};
+    const legacyToolIncrements: Record<string, any> = {};
+    entries.forEach(([toolId, count]) => {
+      const safeToolId = toSafeAnalyticsKey(toolId);
+      toolCountIncrements[safeToolId] = increment(count);
+      legacyToolIncrements[safeToolId] = increment(count);
+    });
+
+    const analyticsRef = doc(db, PORTAL_COLLECTION, PORTAL_ANALYTICS_DOC);
+    await setDoc(
+      analyticsRef,
+      {
+        totalToolLaunches: increment(totalToAdd),
+        toolCounts: toolCountIncrements,
+        userToolUsage: {
+          [safeLegacyUserId]: {
+            userId: safeLegacyUserId,
+            userName: legacyUserName,
+            totalStarts: increment(totalToAdd),
+            tools: legacyToolIncrements,
+            lastActivityAt: now,
+          },
+        },
+        updatedAt: now,
+      },
+      { merge: true }
+    );
+    return true;
+  } catch (err) {
+    console.warn("Firestore legacy stats migration error:", err);
+    return false;
+  }
+};
+
+export const resetPortalAnalyticsInCloud = async (): Promise<void> => {
+  const emptyData: PortalAnalyticsData = {
+    ...EMPTY_PORTAL_ANALYTICS,
+    updatedAt: Date.now(),
+  };
+  setCachedPortalAnalytics(emptyData);
+  if (!db) return;
+  try {
+    const analyticsRef = doc(db, PORTAL_COLLECTION, PORTAL_ANALYTICS_DOC);
+    await setDoc(analyticsRef, emptyData);
+  } catch (err) {
+    console.warn("Firestore analytics reset error:", err);
+  }
+};
+
 
 

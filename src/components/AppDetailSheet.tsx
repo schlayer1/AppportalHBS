@@ -3,6 +3,7 @@ import { QRCodeSVG } from 'qrcode.react';
 import { X, ExternalLink, Copy, Check, QrCode, GraduationCap, ShieldCheck, CheckCircle2, FlaskConical } from 'lucide-react';
 import { SchoolApp } from '../config/apps';
 import { AnimatedAppIcon } from './AnimatedAppIcon';
+import { recordAppLaunch } from '../services/cloudflareAnalytics';
 
 interface AppDetailSheetProps {
   app: SchoolApp | null;
@@ -182,6 +183,7 @@ export const AppDetailSheet: React.FC<AppDetailSheetProps> = ({
             target={app.url.startsWith('#') ? undefined : "_blank"}
             rel={app.url.startsWith('#') ? undefined : "noopener noreferrer"}
             onClick={() => {
+              recordAppLaunch(app.id);
               if (app.url.startsWith('#')) onClose();
             }}
             className="flex-1 min-h-[44px] px-4 rounded-xl bg-hbs-blue hover:bg-hbs-blue-deep text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 shadow-sm transition-all active:scale-98 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.25)]"

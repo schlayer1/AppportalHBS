@@ -32,7 +32,12 @@ import {
   Monitor,
   Tablet,
   Smartphone,
-  Sparkles
+  Sparkles,
+  LogIn,
+  Clock,
+  ChevronDown,
+  ChevronUp,
+  Trophy
 } from 'lucide-react';
 import { ADMIN_CREDENTIALS } from '../../data/adminPasswords';
 import { useAuth } from '../../context/AuthContext';
@@ -44,8 +49,12 @@ import {
   StatistikSyncSummary,
   subscribeToFeatureRequests,
   updateFeatureRequestStatus,
-  deleteFeatureRequest
+  deleteFeatureRequest,
+  subscribeToPortalAnalytics,
+  resetPortalAnalyticsInCloud,
+  toSafeAnalyticsKey
 } from '../../services/firebase';
+import { EMPTY_PORTAL_ANALYTICS, PortalAnalyticsData } from '../../types/analyticsTypes';
 import { 
   FeatureRequest, 
   RequestStatus 
@@ -60,12 +69,13 @@ import { formatFileSize, TOTAL_STORAGE_QUOTA_BYTES } from '../../utils/fileUtils
 import {
   getCloudflareAnalyticsToken,
   setCloudflareAnalyticsToken,
-  getAppLaunchStats,
   resetAppLaunchStats,
   measureEdgeLatency,
-  detectClientEnvironment
+  detectClientEnvironment,
+  migrateLegacyAppStatsIfNeeded,
+  normalizeToolId,
+  resolveToolDisplayInfo
 } from '../../services/cloudflareAnalytics';
-import { SCHOOL_APPS } from '../../config/apps';
 
 interface AdminPanelModalProps {
   isOpen: boolean;
@@ -91,13 +101,24 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({ isOpen, onClos
   // Cloudflare Web Analytics & Schul-Statistik State
   const [cfToken, setCfToken] = useState<string>(() => getCloudflareAnalyticsToken());
   const [isTokenSaved, setIsTokenSaved] = useState<boolean>(false);
-  const [appStats, setAppStats] = useState(() => getAppLaunchStats());
+  const [portalAnalytics, setPortalAnalytics] = useState<PortalAnalyticsData>(EMPTY_PORTAL_ANALYTICS);
+  const [analyticsUserSearch, setAnalyticsUserSearch] = useState<string>('');
+  const [analyticsUserSort, setAnalyticsUserSort] = useState<'starts' | 'logins' | 'name'>('starts');
+  const [expandedAnalyticsUsers, setExpandedAnalyticsUsers] = useState<Record<string, boolean>>({});
   const [edgeLatency, setEdgeLatency] = useState<number | null>(null);
   const [clientEnv] = useState(() => detectClientEnvironment());
 
   useEffect(() => {
+    if (!isOpen) return;
+    void migrateLegacyAppStatsIfNeeded();
+    const unsubAnalytics = subscribeToPortalAnalytics((data) => {
+      setPortalAnalytics(data);
+    });
+    return () => unsubAnalytics();
+  }, [isOpen]);
+
+  useEffect(() => {
     if (activeTab === 'analytics') {
-      setAppStats(getAppLaunchStats());
       measureEdgeLatency().then((ms) => setEdgeLatency(ms));
     }
   }, [activeTab]);
@@ -109,10 +130,10 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({ isOpen, onClos
     setTimeout(() => setIsTokenSaved(false), 2500);
   };
 
-  const handleResetAppMetrics = () => {
-    if (confirm('Möchten Sie die lokale Schul-App-Nutzungsstatistik wirklich zurücksetzen?')) {
+  const handleResetAppMetrics = async () => {
+    if (confirm('Möchten Sie die gesamte geräte- und nutzerübergreifende Login- & Tool-Statistik in der Cloud wirklich zurücksetzen?')) {
       resetAppLaunchStats();
-      setAppStats({ total: 0, apps: {} });
+      await resetPortalAnalyticsInCloud();
     }
   };
 
@@ -160,7 +181,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({ isOpen, onClos
   // Storage State (Cloudflare R2 Monitoring & 1-Klick-Deprovisionierung)
   const [storageFiles, setStorageFiles] = useState<StorageFile[]>([]);
   const [storageFolders, setStorageFolders] = useState<StorageFolder[]>([]);
-  const [sortUsersBy, setSortUsersBy] = useState<'name' | 'storage'>('name');
+  const [sortUsersBy, setSortUsersBy] = useState<'name' | 'storage' | 'logins'>('name');
   
   // Deprovisioning Modal State
   const [deprovisionTarget, setDeprovisionTarget] = useState<{
@@ -220,10 +241,222 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({ isOpen, onClos
     return ownerIdsWithFiles.size;
   }, [storageFiles]);
 
-  if (!isOpen) return null;
-
   const activeUsersCount = useMemo(() => users.filter(u => u.active !== false).length, [users]);
   const archivedUsersCount = users.length - activeUsersCount;
+
+  const getUserLoginEntry = (userId: string) => {
+    const safeKey = toSafeAnalyticsKey(userId);
+    if (portalAnalytics.userLogins?.[safeKey]) {
+      return portalAnalytics.userLogins[safeKey];
+    }
+    return Object.values(portalAnalytics.userLogins || {}).find((entry) => entry?.userId === userId);
+  };
+
+  const formatShortDateTime = (ts?: number) => {
+    if (!ts || typeof ts !== 'number') return null;
+    try {
+      return new Date(ts).toLocaleString('de-DE', {
+        day: '2-digit',
+        month: '2-digit',
+        year: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+    } catch {
+      return null;
+    }
+  };
+
+  const aggregatedTools = useMemo(() => {
+    const countsByCanonical: Record<string, number> = {};
+    const lastUsedByCanonical: Record<string, number> = {};
+    const perToolUserCounts: Record<string, Record<string, { userId: string; userName: string; count: number }>> = {};
+
+    Object.entries(portalAnalytics.toolCounts || {}).forEach(([rawId, count]) => {
+      if (typeof count !== 'number' || count <= 0) return;
+      const cid = normalizeToolId(rawId);
+      countsByCanonical[cid] = (countsByCanonical[cid] || 0) + count;
+    });
+
+    Object.entries(portalAnalytics.lastUsedAtByTool || {}).forEach(([rawId, ts]) => {
+      if (typeof ts !== 'number' || ts <= 0) return;
+      const cid = normalizeToolId(rawId);
+      lastUsedByCanonical[cid] = Math.max(lastUsedByCanonical[cid] || 0, ts);
+    });
+
+    Object.entries(portalAnalytics.userToolUsage || {}).forEach(([safeUid, uMetric]) => {
+      if (!uMetric || !uMetric.tools) return;
+      const matchedUser = users.find((u) => toSafeAnalyticsKey(u.id) === safeUid || u.id === uMetric.userId);
+      const resolvedName =
+        matchedUser
+          ? formatTeacherName(matchedUser)
+          : uMetric.userName || (safeUid === 'legacy_local' ? 'Altdaten (Geräte-Import)' : safeUid);
+
+      Object.entries(uMetric.tools).forEach(([rawToolId, cnt]) => {
+        if (typeof cnt !== 'number' || cnt <= 0) return;
+        const cid = normalizeToolId(rawToolId);
+        if (!perToolUserCounts[cid]) perToolUserCounts[cid] = {};
+        const prev = perToolUserCounts[cid][safeUid];
+        perToolUserCounts[cid][safeUid] = {
+          userId: uMetric.userId || safeUid,
+          userName: resolvedName,
+          count: (prev?.count || 0) + cnt,
+        };
+      });
+    });
+
+    return Object.entries(countsByCanonical)
+      .map(([toolId, count]) => {
+        const info = resolveToolDisplayInfo(toolId);
+        const topUsers = Object.values(perToolUserCounts[toolId] || {})
+          .sort((a, b) => {
+            // Put real users before legacy_local import
+            if (a.userId === 'legacy_local' && b.userId !== 'legacy_local') return 1;
+            if (b.userId === 'legacy_local' && a.userId !== 'legacy_local') return -1;
+            return b.count - a.count;
+          });
+        return {
+          toolId,
+          title: info.title,
+          categoryLabel: info.categoryLabel,
+          count,
+          lastUsedAt: lastUsedByCanonical[toolId] || 0,
+          topUsers,
+        };
+      })
+      .sort((a, b) => b.count - a.count);
+  }, [portalAnalytics, users]);
+
+  const colleagueAnalyticsRows = useMemo(() => {
+    const rowMap = new Map<
+      string,
+      {
+        userId: string;
+        displayName: string;
+        roleLabel: string;
+        isArchived: boolean;
+        isLegacy: boolean;
+        loginCount: number;
+        lastLoginAt: number;
+        totalStarts: number;
+        toolsSorted: Array<{ toolId: string; title: string; count: number }>;
+      }
+    >();
+
+    const addOrMergeToolMap = (rawTools?: Record<string, number>) => {
+      const merged: Record<string, number> = {};
+      Object.entries(rawTools || {}).forEach(([rawToolId, cnt]) => {
+        if (typeof cnt !== 'number' || cnt <= 0) return;
+        const cid = normalizeToolId(rawToolId);
+        merged[cid] = (merged[cid] || 0) + cnt;
+      });
+      return Object.entries(merged)
+        .map(([toolId, count]) => ({
+          toolId,
+          title: resolveToolDisplayInfo(toolId).title,
+          count,
+        }))
+        .sort((a, b) => b.count - a.count);
+    };
+
+    users.forEach((u) => {
+      const loginEntry = portalAnalytics.userLogins?.[toSafeAnalyticsKey(u.id)] ||
+        Object.values(portalAnalytics.userLogins || {}).find((e) => e?.userId === u.id);
+      const usageEntry = portalAnalytics.userToolUsage?.[toSafeAnalyticsKey(u.id)] ||
+        Object.values(portalAnalytics.userToolUsage || {}).find((e) => e?.userId === u.id);
+      const toolsSorted = addOrMergeToolMap(usageEntry?.tools);
+      const totalStarts = toolsSorted.reduce((sum, t) => sum + t.count, 0) || usageEntry?.totalStarts || 0;
+
+      if (u.active === false && (loginEntry?.count || 0) === 0 && totalStarts === 0) {
+        return;
+      }
+
+      rowMap.set(toSafeAnalyticsKey(u.id), {
+        userId: u.id,
+        displayName: formatTeacherName(u),
+        roleLabel: u.role === 'admin' ? 'Admin' : 'Lehrkraft',
+        isArchived: u.active === false,
+        isLegacy: false,
+        loginCount: loginEntry?.count || 0,
+        lastLoginAt: loginEntry?.lastLoginAt || 0,
+        totalStarts,
+        toolsSorted,
+      });
+    });
+
+    // Ensure master-admin, guest, legacy_local or any extra recorded IDs are included if active in analytics
+    const extraIds = new Set<string>([
+      ...Object.keys(portalAnalytics.userLogins || {}),
+      ...Object.keys(portalAnalytics.userToolUsage || {}),
+    ]);
+
+    extraIds.forEach((safeKey) => {
+      if (rowMap.has(safeKey)) return;
+      const loginEntry = portalAnalytics.userLogins?.[safeKey];
+      const usageEntry = portalAnalytics.userToolUsage?.[safeKey];
+      const toolsSorted = addOrMergeToolMap(usageEntry?.tools);
+      const totalStarts = toolsSorted.reduce((sum, t) => sum + t.count, 0) || usageEntry?.totalStarts || 0;
+      const loginCount = loginEntry?.count || 0;
+      if (loginCount === 0 && totalStarts === 0) return;
+
+      const rawUid = usageEntry?.userId || loginEntry?.userId || safeKey;
+      const isLegacy = safeKey === 'legacy_local' || rawUid === 'legacy_local';
+      const isGuestEntry = safeKey === 'guest' || rawUid === 'guest';
+      const isMasterAdmin = safeKey === 'master-admin' || rawUid === 'master-admin';
+
+      rowMap.set(safeKey, {
+        userId: rawUid,
+        displayName:
+          isLegacy
+            ? 'Altdaten (Geräte-Import)'
+            : isGuestEntry
+              ? 'Tafel-Gast'
+              : isMasterAdmin
+                ? 'Schulleitung / Admin'
+                : usageEntry?.userName || loginEntry?.userName || rawUid,
+        roleLabel: isLegacy ? 'Geräte-Import' : isGuestEntry ? 'Smartboard' : isMasterAdmin ? 'Master-Admin' : 'Konto',
+        isArchived: false,
+        isLegacy,
+        loginCount,
+        lastLoginAt: loginEntry?.lastLoginAt || 0,
+        totalStarts,
+        toolsSorted,
+      });
+    });
+
+    return Array.from(rowMap.values());
+  }, [portalAnalytics, users]);
+
+  const filteredColleagueAnalyticsRows = useMemo(() => {
+    const q = analyticsUserSearch.toLowerCase().trim();
+    return colleagueAnalyticsRows
+      .filter((row) => !q || row.displayName.toLowerCase().includes(q) || row.toolsSorted.some((t) => t.title.toLowerCase().includes(q)))
+      .sort((a, b) => {
+        if (a.isLegacy !== b.isLegacy) return a.isLegacy ? 1 : -1;
+        if (analyticsUserSort === 'logins') {
+          if (b.loginCount !== a.loginCount) return b.loginCount - a.loginCount;
+          return b.totalStarts - a.totalStarts;
+        }
+        if (analyticsUserSort === 'name') {
+          return a.displayName.localeCompare(b.displayName, 'de', { numeric: true });
+        }
+        if (b.totalStarts !== a.totalStarts) return b.totalStarts - a.totalStarts;
+        return b.loginCount - a.loginCount;
+      });
+  }, [colleagueAnalyticsRows, analyticsUserSearch, analyticsUserSort]);
+
+  const topActiveColleague = useMemo(() => {
+    const candidates = colleagueAnalyticsRows.filter((r) => !r.isLegacy && r.userId !== 'guest');
+    if (candidates.length === 0) return null;
+    const sorted = [...candidates].sort((a, b) => {
+      const scoreA = a.totalStarts + a.loginCount;
+      const scoreB = b.totalStarts + b.loginCount;
+      return scoreB - scoreA;
+    });
+    return sorted[0] && (sorted[0].totalStarts > 0 || sorted[0].loginCount > 0) ? sorted[0] : null;
+  }, [colleagueAnalyticsRows]);
+
+  if (!isOpen) return null;
 
   const filteredUsers = users
     .filter(u => {
@@ -236,6 +469,11 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({ isOpen, onClos
         const bytesA = teacherStatsMap[a.id]?.totalBytes || 0;
         const bytesB = teacherStatsMap[b.id]?.totalBytes || 0;
         return bytesB - bytesA; // Höchste Belegung zuerst
+      }
+      if (sortUsersBy === 'logins') {
+        const loginsA = getUserLoginEntry(a.id)?.count || 0;
+        const loginsB = getUserLoginEntry(b.id)?.count || 0;
+        if (loginsB !== loginsA) return loginsB - loginsA;
       }
       return a.name.localeCompare(b.name, 'de', { numeric: true });
     });
@@ -442,7 +680,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({ isOpen, onClos
       onClick={onClose}
     >
       <div 
-        className="w-full max-w-4xl max-h-[90vh] bg-white rounded-3xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden cursor-default"
+        className="w-full max-w-5xl max-h-[90vh] bg-white rounded-3xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden cursor-default"
         onClick={(e) => e.stopPropagation()}
       >
         
@@ -675,17 +913,27 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({ isOpen, onClos
 
                   {/* Sortier-Umschalter */}
                   <button
-                    onClick={() => setSortUsersBy((prev) => (prev === 'name' ? 'storage' : 'name'))}
+                    onClick={() =>
+                      setSortUsersBy((prev) =>
+                        prev === 'name' ? 'logins' : prev === 'logins' ? 'storage' : 'name'
+                      )
+                    }
                     className={`px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 shadow-2xs transition-all active:scale-95 ${
-                      sortUsersBy === 'storage'
-                        ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
-                        : 'bg-white hover:bg-slate-100 text-hbs-slate-dark border-slate-200'
+                      sortUsersBy === 'logins'
+                        ? 'bg-hbs-blue-soft border-hbs-blue/30 text-hbs-blue-deep'
+                        : sortUsersBy === 'storage'
+                          ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                          : 'bg-white hover:bg-slate-100 text-hbs-slate-dark border-slate-200'
                     }`}
-                    title="Umschalten: Sortierung nach Name oder nach Speicherverbrauch"
+                    title="Umschalten: Sortierung nach Name, Logins oder Speicherverbrauch"
                   >
                     <ArrowUpDown className="w-3.5 h-3.5 text-slate-500" />
                     <span>
-                      {sortUsersBy === 'storage' ? 'Nach Speicher sortiert' : 'Nach Name sortiert'}
+                      {sortUsersBy === 'logins'
+                        ? 'Nach Logins sortiert'
+                        : sortUsersBy === 'storage'
+                          ? 'Nach Speicher sortiert'
+                          : 'Nach Name sortiert'}
                     </span>
                   </button>
 
@@ -778,6 +1026,16 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({ isOpen, onClos
                       <th className="p-3 text-center">PIN</th>
                       <th className="p-3 text-center">
                         <button
+                          onClick={() => setSortUsersBy((prev) => (prev === 'logins' ? 'name' : 'logins'))}
+                          className="inline-flex items-center gap-1 hover:text-hbs-blue transition-colors cursor-pointer"
+                          title="Klicken zum Sortieren nach Anzahl der Logins"
+                        >
+                          <span>Logins</span>
+                          <ArrowUpDown className="w-3 h-3 text-slate-400" />
+                        </button>
+                      </th>
+                      <th className="p-3 text-center">
+                        <button
                           onClick={() => setSortUsersBy((prev) => (prev === 'storage' ? 'name' : 'storage'))}
                           className="inline-flex items-center gap-1 hover:text-hbs-blue transition-colors cursor-pointer"
                           title="Klicken zum Sortieren nach Speicherbelegung"
@@ -792,7 +1050,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({ isOpen, onClos
                   <tbody className="divide-y divide-slate-100 text-xs">
                     {filteredUsers.length === 0 ? (
                       <tr>
-                        <td colSpan={5} className="p-6 text-center text-hbs-slate-muted">
+                        <td colSpan={6} className="p-6 text-center text-hbs-slate-muted">
                           Keine Lehrkräfte gefunden
                         </td>
                       </tr>
@@ -800,6 +1058,9 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({ isOpen, onClos
                       filteredUsers.map((user) => {
                         const isEditing = editingUserId === user.id;
                         const userStats = teacherStatsMap[user.id];
+                        const loginEntry = getUserLoginEntry(user.id);
+                        const loginCount = loginEntry?.count || 0;
+                        const lastLoginLabel = formatShortDateTime(loginEntry?.lastLoginAt);
 
                         if (isEditing) {
                           return (
@@ -843,6 +1104,9 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({ isOpen, onClos
                                   onChange={(e) => setEditPin(e.target.value)}
                                   className="px-2 py-1 bg-white border border-slate-300 rounded font-mono font-bold text-xs text-center w-16"
                                 />
+                              </td>
+                              <td className="p-2 text-center text-slate-400 text-xs">
+                                —
                               </td>
                               <td className="p-2 text-center text-slate-400 text-xs">
                                 —
@@ -893,6 +1157,24 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({ isOpen, onClos
                             </td>
                             <td className="p-3 text-center font-mono font-bold text-hbs-teal-deep tracking-wider">
                               {user.pin}
+                            </td>
+                            <td className="p-3 text-center">
+                              <div className="inline-flex flex-col items-center">
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[11px] font-mono font-black tabular-nums ${
+                                    loginCount > 0
+                                      ? 'bg-hbs-blue-soft text-hbs-blue-deep border border-hbs-blue/20'
+                                      : 'bg-slate-100 text-slate-400'
+                                  }`}
+                                >
+                                  {loginCount} ×
+                                </span>
+                                {lastLoginLabel && (
+                                  <span className="text-[10px] text-hbs-slate-muted mt-0.5 whitespace-nowrap">
+                                    {lastLoginLabel}
+                                  </span>
+                                )}
+                              </div>
                             </td>
                             <td className="p-3 text-center">
                               {userStats && userStats.filesCount > 0 ? (
@@ -1726,79 +2008,342 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({ isOpen, onClos
                 </div>
               </div>
 
-              {/* Schulinterne App-Nutzung (Ranking) */}
-              <div className="p-4 bg-white rounded-2xl border border-slate-200 shadow-2xs space-y-3">
-                <div className="flex items-center justify-between">
+              {/* Geräte- & nutzerübergreifende KPI-Übersicht */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="p-3.5 bg-white rounded-2xl border border-slate-200 shadow-2xs">
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <span className="text-[10px] font-black uppercase tracking-wider text-hbs-slate-muted">
+                      Echte Logins
+                    </span>
+                    <LogIn className="w-4 h-4 text-hbs-blue shrink-0" />
+                  </div>
+                  <div className="text-2xl font-black text-hbs-slate-dark tabular-nums">
+                    {(portalAnalytics.totalLogins || 0).toLocaleString('de-DE')}
+                  </div>
+                  <p className="text-[10px] text-hbs-slate-muted mt-0.5 truncate">
+                    Kollegium: {portalAnalytics.teacherLogins || 0} • Admin: {portalAnalytics.adminLogins || 0} • Gast: {portalAnalytics.guestLogins || 0}
+                  </p>
+                </div>
+
+                <div className="p-3.5 bg-white rounded-2xl border border-slate-200 shadow-2xs">
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <span className="text-[10px] font-black uppercase tracking-wider text-hbs-slate-muted">
+                      Tool-Starts (Cloud)
+                    </span>
+                    <Sparkles className="w-4 h-4 text-hbs-teal shrink-0" />
+                  </div>
+                  <div className="text-2xl font-black text-hbs-slate-dark tabular-nums">
+                    {(portalAnalytics.totalToolLaunches || 0).toLocaleString('de-DE')}
+                  </div>
+                  <p className="text-[10px] text-hbs-slate-muted mt-0.5 truncate">
+                    {aggregatedTools.length} {aggregatedTools.length === 1 ? 'Tool' : 'Tools'} geräteübergreifend erfasst
+                  </p>
+                </div>
+
+                <div className="p-3.5 bg-white rounded-2xl border border-slate-200 shadow-2xs">
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <span className="text-[10px] font-black uppercase tracking-wider text-hbs-slate-muted">
+                      Aktivste Lehrkraft
+                    </span>
+                    <Trophy className="w-4 h-4 text-hbs-amber shrink-0" />
+                  </div>
+                  <div className="text-sm font-black text-hbs-slate-dark truncate mt-1">
+                    {topActiveColleague ? topActiveColleague.displayName : '—'}
+                  </div>
+                  <p className="text-[10px] text-hbs-slate-muted mt-1 truncate tabular-nums">
+                    {topActiveColleague
+                      ? `${topActiveColleague.loginCount} Logins • ${topActiveColleague.totalStarts} Starts`
+                      : 'Noch keine Aktivität'}
+                  </p>
+                </div>
+
+                <div className="p-3.5 bg-white rounded-2xl border border-slate-200 shadow-2xs">
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <span className="text-[10px] font-black uppercase tracking-wider text-hbs-slate-muted">
+                      Top-Werkzeug
+                    </span>
+                    <BarChart3 className="w-4 h-4 text-hbs-blue-deep shrink-0" />
+                  </div>
+                  <div className="text-sm font-black text-hbs-slate-dark truncate mt-1">
+                    {aggregatedTools[0] ? aggregatedTools[0].title : '—'}
+                  </div>
+                  <p className="text-[10px] text-hbs-slate-muted mt-1 truncate tabular-nums">
+                    {aggregatedTools[0]
+                      ? `${aggregatedTools[0].count.toLocaleString('de-DE')} × gestartet`
+                      : 'Noch keine Tool-Starts'}
+                  </p>
+                </div>
+              </div>
+
+              {/* Schulinterne Tool-Nutzung (Geräte- & nutzerübergreifendes Ranking) */}
+              <div className="p-4 sm:p-5 bg-white rounded-2xl border border-slate-200 shadow-2xs space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    <Sparkles className="w-4 h-4 text-amber-500" />
+                    <Sparkles className="w-4 h-4 text-hbs-amber shrink-0" />
                     <div>
-                      <h4 className="text-xs font-black text-slate-800 uppercase tracking-wider">
-                        Schul-App Nutzung (Aggregiertes Ranking)
+                      <h4 className="text-xs font-black text-hbs-slate-dark uppercase tracking-wider">
+                        Meistgenutzte Tools (Geräte- & nutzerübergreifend)
                       </h4>
-                      <p className="text-[11px] text-slate-400">
-                        Häufigkeit der gestarteten Unterrichts- und Verwaltungs-Apps
+                      <p className="text-[11px] text-hbs-slate-muted">
+                        Live-Auswertung aus Firebase Firestore inkl. Top-Nutzer je Werkzeug
                       </p>
                     </div>
                   </div>
 
                   <div className="flex items-center gap-2">
-                    <span className="px-2.5 py-0.5 rounded-full text-xs font-mono font-bold bg-slate-100 text-slate-700">
-                      {appStats.total} {appStats.total === 1 ? 'Start' : 'Starts'} erfasst
+                    <span className="px-2.5 py-1 rounded-full text-xs font-mono font-bold bg-hbs-blue-soft text-hbs-blue-deep border border-hbs-blue/20 tabular-nums">
+                      {(portalAnalytics.totalToolLaunches || 0).toLocaleString('de-DE')}{' '}
+                      {portalAnalytics.totalToolLaunches === 1 ? 'Start' : 'Starts'}
                     </span>
-                    {appStats.total > 0 && (
+                    {((portalAnalytics.totalToolLaunches || 0) > 0 || (portalAnalytics.totalLogins || 0) > 0) && (
                       <button
+                        type="button"
                         onClick={handleResetAppMetrics}
-                        className="px-2 py-0.5 rounded-lg text-[10px] font-bold text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors"
+                        className="px-2.5 py-1 rounded-lg text-[11px] font-bold text-slate-500 hover:text-red-600 hover:bg-red-50 transition-colors"
                       >
-                        Reset
+                        Statistik zurücksetzen
                       </button>
                     )}
                   </div>
                 </div>
 
-                {appStats.total === 0 ? (
-                  <div className="p-6 text-center text-xs text-slate-400 bg-slate-50 rounded-xl border border-slate-100">
-                    Noch keine App-Starts erfasst. Sobald Lehrkräfte und Schüler Apps im Portal starten, erscheint hier das Ranking der beliebtesten Werkzeuge!
+                {aggregatedTools.length === 0 ? (
+                  <div className="p-6 text-center text-xs text-hbs-slate-muted bg-slate-50 rounded-xl border border-slate-100">
+                    Noch keine Tool-Starts erfasst. Sobald Lehrkräfte Werkzeuge im Portal öffnen, erscheint hier automatisch das geräteübergreifende Ranking mit Nutzerzuordnung.
                   </div>
                 ) : (
-                  <div className="space-y-2">
-                    {Object.entries(appStats.apps)
-                      .sort(([, a], [, b]) => b - a)
-                      .map(([appId, count]) => {
-                        const appObj = SCHOOL_APPS.find((a) => a.id === appId);
-                        const label = 
-                          appId === 'tafel' ? 'Digitale Schultafel' :
-                          appId === 'kahoot' ? 'HBS Kahoot! Quiz-Generator' :
-                          appId === 'menti' ? 'HBS Menti Live-Abfragen' :
-                          appId === 'oncoo' ? 'HBS Oncoo Kooperatives Lernen' :
-                          appId === 'ablage' ? 'Dateiablage & Materialpool (R2)' :
-                          appId === 'tipswitch' ? 'TipSwitch (Praxistag Matching)' :
-                          appObj?.title || appId;
+                  <div className="space-y-2.5">
+                    {aggregatedTools.map((tool, index) => {
+                      const totalLaunches = Math.max(1, portalAnalytics.totalToolLaunches || tool.count);
+                      const percent = Math.min(100, Math.round((tool.count / totalLaunches) * 100));
+                      const maxToolCount = Math.max(1, aggregatedTools[0]?.count || 1);
+                      const barWidth = Math.max(4, Math.round((tool.count / maxToolCount) * 100));
+                      const realTopUsers = tool.topUsers.filter((u) => u.userId !== 'legacy_local');
+                      const legacyTop = tool.topUsers.find((u) => u.userId === 'legacy_local');
+                      const lastUsedLabel = formatShortDateTime(tool.lastUsedAt);
 
-                        const percent = Math.min(100, Math.round((count / appStats.total) * 100));
-
-                        return (
-                          <div key={appId} className="p-2.5 rounded-xl bg-slate-50 border border-slate-100 text-xs">
-                            <div className="flex items-center justify-between mb-1.5">
-                              <span className="font-bold text-slate-800 flex items-center gap-2">
-                                <span>{label}</span>
+                      return (
+                        <div key={tool.toolId} className="p-3 rounded-xl bg-slate-50/90 border border-slate-200/70 text-xs">
+                          <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="w-5 h-5 rounded-md bg-white border border-slate-200 text-[10px] font-black text-hbs-slate-dark flex items-center justify-center shrink-0 tabular-nums">
+                                {index + 1}
                               </span>
-                              <div className="flex items-center gap-2 font-mono">
-                                <span className="font-bold text-slate-700">{count} ×</span>
-                                <span className="text-[10px] text-slate-400 font-bold w-10 text-right">
-                                  {percent}%
-                                </span>
-                              </div>
+                              <span className="font-black text-hbs-slate-dark truncate">
+                                {tool.title}
+                              </span>
+                              <span className="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-[10px] font-bold text-hbs-slate-muted shrink-0">
+                                {tool.categoryLabel}
+                              </span>
                             </div>
-                            <div className="w-full bg-slate-200/70 rounded-full h-2 overflow-hidden">
-                              <div
-                                className="h-full bg-gradient-to-r from-hbs-blue to-indigo-600 rounded-full transition-all duration-500"
-                                style={{ width: `${percent}%` }}
-                              />
+
+                            <div className="flex items-center gap-2.5 font-mono shrink-0">
+                              {lastUsedLabel && (
+                                <span className="hidden sm:inline-flex items-center gap-1 text-[10px] font-sans text-hbs-slate-muted">
+                                  <Clock className="w-3 h-3" />
+                                  {lastUsedLabel}
+                                </span>
+                              )}
+                              <span className="font-black text-hbs-blue-deep tabular-nums">
+                                {tool.count.toLocaleString('de-DE')} ×
+                              </span>
+                              <span className="text-[10px] text-hbs-slate-muted font-bold w-9 text-right tabular-nums">
+                                {percent}%
+                              </span>
                             </div>
                           </div>
-                        );
-                      })}
+
+                          <div className="w-full bg-slate-200/80 rounded-full h-2 overflow-hidden">
+                            <div
+                              className="h-full bg-gradient-to-r from-hbs-blue to-hbs-teal rounded-full transition-all duration-500"
+                              style={{ width: `${barWidth}%` }}
+                            />
+                          </div>
+
+                          {(realTopUsers.length > 0 || legacyTop) && (
+                            <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] text-hbs-slate-muted">
+                              <span className="font-bold text-hbs-slate">Genutzt von:</span>
+                              {realTopUsers.slice(0, 5).map((u) => (
+                                <span
+                                  key={u.userId}
+                                  className="px-2 py-0.5 rounded-full bg-white border border-slate-200 text-hbs-slate-dark font-semibold text-[10px] tabular-nums"
+                                >
+                                  {u.userName} ({u.count}×)
+                                </span>
+                              ))}
+                              {realTopUsers.length > 5 && (
+                                <span className="text-[10px] font-bold text-hbs-slate-muted">
+                                  +{realTopUsers.length - 5} weitere
+                                </span>
+                              )}
+                              {legacyTop && (
+                                <span className="px-2 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-slate-600 font-medium text-[10px] tabular-nums">
+                                  Altdaten-Import ({legacyTop.count}×)
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Wer nutzt welche Tools am meisten? (Kollegiums-Matrix) */}
+              <div className="p-4 sm:p-5 bg-white rounded-2xl border border-slate-200 shadow-2xs space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <Users className="w-4 h-4 text-hbs-blue shrink-0" />
+                    <div>
+                      <h4 className="text-xs font-black text-hbs-slate-dark uppercase tracking-wider">
+                        Wer nutzt welche Tools am meisten?
+                      </h4>
+                      <p className="text-[11px] text-hbs-slate-muted">
+                        Kollegiums-Übersicht mit Login-Anzahl und den persönlich bevorzugten Werkzeugen
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="relative w-full sm:w-52">
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={analyticsUserSearch}
+                        onChange={(e) => setAnalyticsUserSearch(e.target.value)}
+                        placeholder="Kollege oder Tool..."
+                        className="w-full pl-8 pr-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-xl font-medium focus:bg-white focus:outline-none focus:ring-2 focus:ring-hbs-blue/20"
+                      />
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setAnalyticsUserSort((prev) =>
+                          prev === 'starts' ? 'logins' : prev === 'logins' ? 'name' : 'starts'
+                        )
+                      }
+                      className="px-3 py-1.5 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-xs font-bold text-hbs-slate-dark flex items-center gap-1.5 transition-colors shrink-0"
+                      title="Sortierung wechseln"
+                    >
+                      <ArrowUpDown className="w-3.5 h-3.5 text-slate-500" />
+                      <span>
+                        {analyticsUserSort === 'starts'
+                          ? 'Nach Tool-Starts'
+                          : analyticsUserSort === 'logins'
+                            ? 'Nach Logins'
+                            : 'Nach Name'}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+                {filteredColleagueAnalyticsRows.length === 0 ? (
+                  <div className="p-6 text-center text-xs text-hbs-slate-muted bg-slate-50 rounded-xl border border-slate-100">
+                    Keine passenden Kolleginnen oder Kollegen gefunden.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+                    {filteredColleagueAnalyticsRows.map((row) => {
+                      const isExpanded = !!expandedAnalyticsUsers[row.userId];
+                      const visibleTools = isExpanded ? row.toolsSorted : row.toolsSorted.slice(0, 4);
+                      const lastLoginLabel = formatShortDateTime(row.lastLoginAt);
+
+                      return (
+                        <div
+                          key={row.userId}
+                          className={`p-3 bg-white hover:bg-slate-50/70 transition-colors ${row.isLegacy ? 'bg-slate-50/80' : ''}`}
+                        >
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-2 min-w-0">
+                              <span className="text-xs font-black text-hbs-slate-dark">
+                                {row.displayName}
+                              </span>
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                  row.isLegacy
+                                    ? 'bg-slate-200 text-slate-700'
+                                    : row.roleLabel.includes('Admin')
+                                      ? 'bg-amber-100 text-amber-800'
+                                      : row.roleLabel === 'Smartboard'
+                                        ? 'bg-teal-50 text-hbs-teal-deep border border-teal-200'
+                                        : 'bg-slate-100 text-slate-600'
+                                }`}
+                              >
+                                {row.roleLabel}
+                              </span>
+                              {row.isArchived && (
+                                <span className="px-1.5 py-0.5 rounded bg-slate-200 text-slate-600 text-[9px] font-bold uppercase">
+                                  Archiv
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2 text-[11px] shrink-0">
+                              {!row.isLegacy && row.userId !== 'guest' && (
+                                <span className="px-2 py-0.5 rounded-full bg-hbs-blue-soft text-hbs-blue-deep font-bold border border-hbs-blue/20 tabular-nums">
+                                  {row.loginCount} {row.loginCount === 1 ? 'Login' : 'Logins'}
+                                </span>
+                              )}
+                              <span className="px-2 py-0.5 rounded-full bg-hbs-teal-light text-hbs-teal-deep font-bold border border-hbs-teal/20 tabular-nums">
+                                {row.totalStarts} Tool-{row.totalStarts === 1 ? 'Start' : 'Starts'}
+                              </span>
+                              {lastLoginLabel && (
+                                <span className="text-[10px] text-hbs-slate-muted">
+                                  Letzter Login: {lastLoginLabel}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          {row.toolsSorted.length > 0 ? (
+                            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                              {visibleTools.map((t, idx) => (
+                                <span
+                                  key={t.toolId}
+                                  className={`px-2 py-0.5 rounded-lg text-[10px] font-bold border tabular-nums ${
+                                    idx === 0
+                                      ? 'bg-amber-50 text-hbs-amber-dark border-amber-200'
+                                      : 'bg-slate-50 text-hbs-slate border-slate-200'
+                                  }`}
+                                >
+                                  {t.title} · {t.count}×
+                                </span>
+                              ))}
+                              {row.toolsSorted.length > 4 && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedAnalyticsUsers((prev) => ({
+                                      ...prev,
+                                      [row.userId]: !prev[row.userId],
+                                    }))
+                                  }
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-bold text-hbs-blue hover:bg-hbs-blue-soft transition-colors"
+                                >
+                                  {isExpanded ? (
+                                    <>
+                                      <ChevronUp className="w-3 h-3" />
+                                      <span>Weniger</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <ChevronDown className="w-3 h-3" />
+                                      <span>+{row.toolsSorted.length - 4} weitere</span>
+                                    </>
+                                  )}
+                                </button>
+                              )}
+                            </div>
+                          ) : (
+                            <p className="mt-1.5 text-[10px] text-slate-400">
+                              Noch keine Tool-Starts erfasst
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>
