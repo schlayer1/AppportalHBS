@@ -119,6 +119,22 @@ rules_version = '2';
 //   - pin (required string 4..40)
 //   - updatedAt? (optional string <= 60 or null)
 //
+// Collection: hbs_lernrallye_sets/{setId} (HBS Lern-Rallye)
+//   Document ID: ^[A-Z0-9]{4,8}$ (set share code, e.g. 'HBS42K')
+//   - id (immutable string 4..8, == setId)
+//   - code (immutable string 4..8, == setId)
+//   - name (required string 1..80)
+//   - fach (required string: 'mathe' | 'deutsch' | 'englisch' | 'sonstiges')
+//   - rohText (required string 1..20000)
+//   - aufgabenAnzahl (required number 1..200)
+//   - freigegeben (required bool)
+//   - geteiltMitKollegium (required bool)
+//   - authorId (immutable string 1..128)
+//   - authorName (required string 1..150)
+//   - createdAt (immutable number >= 0)
+//   - updatedAt (required number >= 0)
+//   - r2Key? (optional string <= 256 or null)
+//
 // ===============================================================
 
 service cloud.firestore {
@@ -1061,6 +1077,60 @@ service cloud.firestore {
     }
 
     // ===============================================================
+    // Domain Validators: HBS Lern-Rallye
+    // ===============================================================
+
+    function lernrallyeSetAllowedFields() {
+      return [
+        'id', 'code', 'name', 'fach', 'rohText', 'aufgabenAnzahl',
+        'freigegeben', 'geteiltMitKollegium', 'authorId', 'authorName',
+        'createdAt', 'updatedAt', 'r2Key'
+      ];
+    }
+
+    function lernrallyeSetRequiredFields() {
+      return [
+        'id', 'code', 'name', 'fach', 'rohText', 'aufgabenAnzahl',
+        'freigegeben', 'geteiltMitKollegium', 'authorId', 'authorName',
+        'createdAt', 'updatedAt'
+      ];
+    }
+
+    function isValidLernrallyeSetFields(data, setId) {
+      return setId.matches('^[A-Z0-9]{4,8}$') &&
+             reqStr(data, 'id', 4, 8) && data.id == setId &&
+             reqStr(data, 'code', 4, 8) && data.code == setId &&
+             reqStr(data, 'name', 1, 80) &&
+             (data.fach is string && data.fach in ['mathe', 'deutsch', 'englisch', 'sonstiges']) &&
+             reqStr(data, 'rohText', 1, 20000) &&
+             (data.aufgabenAnzahl is number && data.aufgabenAnzahl >= 1 && data.aufgabenAnzahl <= 200) &&
+             (data.freigegeben is bool) &&
+             (data.geteiltMitKollegium is bool) &&
+             reqStr(data, 'authorId', 1, 128) &&
+             reqStr(data, 'authorName', 1, 150) &&
+             (data.createdAt is number && data.createdAt >= 0) &&
+             (data.updatedAt is number && data.updatedAt >= 0) &&
+             optStr(data, 'r2Key', 256);
+    }
+
+    function isValidLernrallyeSetCreate(data, setId) {
+      return data.keys().size() <= 13 &&
+             hasOnlyAllowedFields(lernrallyeSetAllowedFields()) &&
+             hasRequiredFields(lernrallyeSetRequiredFields()) &&
+             isValidLernrallyeSetFields(data, setId);
+    }
+
+    function isValidLernrallyeSetUpdate(data, setId) {
+      return hasOnlyAllowedUpdatedFields(lernrallyeSetAllowedFields()) &&
+             hasRequiredFields(lernrallyeSetRequiredFields()) &&
+             data.id == resource.data.id &&
+             data.code == resource.data.code &&
+             data.authorId == resource.data.authorId &&
+             data.createdAt == resource.data.createdAt &&
+             isValidLernrallyeSetFields(data, setId);
+    }
+
+    // ===============================================================
     // Collection Rules
     // ===============================================================
 
@@ -1257,6 +1327,14 @@ service cloud.firestore {
       allow update: if settingId == 'admin' &&
                        isValidSettingUpdate(request.resource.data);
       allow delete: if false;
+    }
+
+    // HBS Lern-Rallye: Cloud-Sets
+    match /hbs_lernrallye_sets/{setId} {
+      allow read: if true;
+      allow create: if isValidLernrallyeSetCreate(request.resource.data, setId);
+      allow update: if isValidLernrallyeSetUpdate(request.resource.data, setId);
+      allow delete: if setId.matches('^[A-Z0-9]{4,8}$');
     }
 
     // Default Deny: alle nicht gelisteten & eingestellten Collections (z. B. alter Kalender) sperren

@@ -2,10 +2,70 @@ import { ChangelogRelease } from '../types/requestTypes';
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
   {
+    version: '3.11.0',
+    title: 'Neue Unterrichts-App: HBS Lern-Rallye (3D) für Mathe, Deutsch, Englisch & eigene Cloud-Sets',
+    date: '30. November 2026',
+    isLatest: true,
+    highlight: 'Das neue 3D-Lernrennspiel „HBS Lern-Rallye“ (https://lernrallye.vercel.app/) ist ab sofort im App-Portal unter „Schüler & Unterricht“ verfügbar: Trainiert Mathe, Deutsch und Englisch in vier 3D-Welten (Alpen, Wüste, Neon, Schnee) – inklusive speicherbarer Kollegiums-Sets in Firebase + Cloudflare R2 samt Code- und QR-Freigabe für Schülerinnen und Schüler.',
+    items: [
+      {
+        id: 'cl-3110-1',
+        type: 'neu',
+        title: 'HBS Lern-Rallye im Portal & direkter Schüler-Zugang per QR-Code',
+        description: 'Als Appkarte unter „Schüler & Unterricht“ sowie über https://lernrallye.vercel.app/ und ?set=CODE direkt am Smartboard, iPad oder MacBook startbar.',
+        badge: 'Mathe · Deutsch · Englisch'
+      },
+      {
+        id: 'cl-3110-2',
+        type: 'neu',
+        title: 'Karten-Editor & dauerhafte Cloud-Fragensets (Firebase + R2 Backup)',
+        description: 'Kolleginnen und Kollegen melden sich mit ihrer bekannten Appportal-PIN an, erfassen neue Aufgaben per übersichtlichem Karten-Editor (oder Listen-Import) ohne Code-Syntax und geben sie per 6-stelligem Tafel-Code oder QR-Code für ihre Klasse frei.',
+        badge: 'Kollegiums-Sets'
+      },
+      {
+        id: 'cl-3110-3',
+        type: 'verbessert',
+        title: 'Vier 3D-Streckenwelten, fünf Lackierungen & adaptives Text-HUD',
+        description: 'Kart oder Bike in 5 HBS-Lackierungen durch Alpen, Wüste, Neon oder Schnee steuern – wahlweise in Freier Fahrt oder im Rennen gegen 5 KI-Gegner.',
+        badge: '3D-Optik & HUD'
+      }
+    ]
+  },
+  {
+    version: '3.10.0',
+    title: 'Neue Unterrichts-App: Zahlenkanone (Mathe Kl. 5–7) im App-Portal integriert',
+    date: '30. November 2026',
+    isLatest: false,
+    highlight: 'Neues interaktives Kopfrechen-Lernspiel für den Mathematikunterricht (https://zahlenkanone.vercel.app/): „Zahlenkanone“ deckt neben dem Kleinen 1×1 gezielt das Große 1×1, Division, Quadratzahlen (bis 20²), Ganze Zahlen sowie den Kl. 5–7 Mix ab – inklusive Abenteuer-, 10-Minuten-Rekord- und stressfreiem Üben-Modus samt Fehler-Nachübung und Smartboard-QR-Code.',
+    items: [
+      {
+        id: 'cl-3100-1',
+        type: 'neu',
+        title: 'Zahlenkanone-Appkarte unter „Schüler & Unterricht“ & Smartboard-QR',
+        description: 'Direktstart unter https://zahlenkanone.vercel.app/ inklusive Quick-Guide, Themen-Tags und prominentem QR-Code für Schüler-iPads und Smartboards.',
+        badge: 'Mathe Kl. 5–7'
+      },
+      {
+        id: 'cl-3100-2',
+        type: 'neu',
+        title: '6 Themenbereiche, 3 Spielmodi & zwei visuelle Spielwelten (Weltraum & Bonbon)',
+        description: 'Enthält Kleines 1×1, Großes 1×1 (bis 20), Division, Quadratzahlen (?² = q), Ganze Zahlen und Kl. 5–7 Mix sowie Abenteuer (mit Upgrades), Rekord (10 Min.) und Üben (ohne Zeitdruck, mit Reihentraining & Fehler-Wiederholung).',
+        badge: 'Didaktik & Modi'
+      },
+      {
+        id: 'cl-3100-3',
+        type: 'verbessert',
+        title: '100 % DSGVO-konform & lokal im Browser nutzbar',
+        description: 'Funktioniert ohne Schüler-Login mit lokal gespeicherten Bestenlisten, didaktischen Rechenhilfen bei Fehlern und Touch-/Maus-/Tastatursteuerung.',
+        badge: 'Ohne Login'
+      }
+    ]
+  },
+  {
     version: '3.9.0',
     title: 'HTML-Werkstatt für Lehrkräfte: 11 Regelschul-Beispiele, Live-Editor & Thüringer Ideen-Finder',
     date: '25. November 2026',
-    isLatest: true,
+    isLatest: false,
     highlight: 'Neues Kollegiums-Werkzeug direkt in der Bento-Ansicht (#html-werkstatt): Die interaktive HTML-Werkstatt zeigt anhand von elf direkt klickbaren Beispielen aus dem Regelschulalltag (Kl. 5–10), was eine einzige HTML-Datei ohne Installation und Internetverbindung leisten kann – inklusive Live-HTML-Editor mit .html-Download sowie einem Ideen-Finder mit fertigen Prompts für alle Fächer der Thüringer Rahmenstundentafel.',
     items: [
       {
