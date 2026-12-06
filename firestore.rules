@@ -135,6 +135,34 @@ rules_version = '2';
 //   - updatedAt (required number >= 0)
 //   - r2Key? (optional string <= 256 or null)
 //
+// Collection: hbs_nawistudio_sessions/{sessionDocId} (HBS NaWi Studio)
+//   Document ID: ^[a-z0-9_-]{1,64}_[a-z0-9_-]{4,64}$
+//   - id (immutable string 1..80)
+//   - title (required string 1..150)
+//   - authorId (immutable string 1..128)
+//   - authorName (required string 1..150)
+//   - subjectFilter (required string: 'all' | 'math' | 'physics' | 'chemistry' | 'biology')
+//   - activeView (required string: 'hub' | 'figure' | 'solids-lab' | 'algebra-lab' | 'worksheet')
+//   - activeFigureId? (optional string <= 100 or null)
+//   - worksheetCount (required number 0..100)
+//   - r2Key? (optional string <= 256 or null; if non-empty, must start with 'nawistudio/')
+//   - inlineFallbackJson? (optional string <= 400000 or null)
+//   - createdAt (immutable number >= 0)
+//   - updatedAt (required number >= 0)
+//
+// Collection: hbs_nawistudio_shared/{shareCode} (HBS NaWi Studio)
+//   Document ID: ^[A-Z0-9]{4,8}$
+//   - code (immutable string 4..8, == shareCode)
+//   - title (required string 1..150)
+//   - kind (required string: 'figure' | 'solids-task' | 'algebra-task' | 'worksheet')
+//   - authorId (immutable string 1..128)
+//   - authorName (required string 1..150)
+//   - summary (required string 0..400)
+//   - r2Key? (optional string <= 256 or null; if non-empty, must start with 'nawistudio/')
+//   - inlinePayloadJson? (optional string <= 400000 or null)
+//   - createdAt (immutable number >= 0)
+//   - updatedAt (required number >= 0)
+//
 // ===============================================================
 
 service cloud.firestore {
@@ -181,6 +209,14 @@ service cloud.firestore {
       return !(field in data) ||
              data[field] == null ||
              (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function optPrefixedStr(data, field, prefixRegex, maxLen) {
+      return !(field in data) ||
+             data[field] == null ||
+             (data[field] is string &&
+              data[field].size() <= maxLen &&
+              (data[field].size() == 0 || data[field].matches(prefixRegex)));
     }
 
     function optBool(data, field) {
@@ -1131,6 +1167,101 @@ service cloud.firestore {
     }
 
     // ===============================================================
+    // Domain Validators: HBS NaWi Studio
+    // ===============================================================
+
+    function nawistudioSessionAllowedFields() {
+      return [
+        'id', 'title', 'authorId', 'authorName', 'subjectFilter',
+        'activeView', 'activeFigureId', 'worksheetCount', 'r2Key',
+        'inlineFallbackJson', 'createdAt', 'updatedAt'
+      ];
+    }
+
+    function nawistudioSessionRequiredFields() {
+      return [
+        'id', 'title', 'authorId', 'authorName', 'subjectFilter',
+        'activeView', 'worksheetCount', 'createdAt', 'updatedAt'
+      ];
+    }
+
+    function isValidNawistudioSessionFields(data, sessionDocId) {
+      return sessionDocId.matches('^[a-z0-9_-]{1,64}_[a-z0-9_-]{4,64}$') &&
+             reqStr(data, 'id', 1, 80) &&
+             reqStr(data, 'title', 1, 150) &&
+             reqStr(data, 'authorId', 1, 128) &&
+             reqStr(data, 'authorName', 1, 150) &&
+             (data.subjectFilter is string && data.subjectFilter in ['all', 'math', 'physics', 'chemistry', 'biology']) &&
+             (data.activeView is string && data.activeView in ['hub', 'figure', 'solids-lab', 'algebra-lab', 'worksheet']) &&
+             optStr(data, 'activeFigureId', 100) &&
+             (data.worksheetCount is number && data.worksheetCount >= 0 && data.worksheetCount <= 100) &&
+             optPrefixedStr(data, 'r2Key', '^nawistudio/.*', 256) &&
+             optStr(data, 'inlineFallbackJson', 400000) &&
+             (data.createdAt is number && data.createdAt >= 0) &&
+             (data.updatedAt is number && data.updatedAt >= 0);
+    }
+
+    function isValidNawistudioSessionCreate(data, sessionDocId) {
+      return data.keys().size() <= 12 &&
+             hasOnlyAllowedFields(nawistudioSessionAllowedFields()) &&
+             hasRequiredFields(nawistudioSessionRequiredFields()) &&
+             isValidNawistudioSessionFields(data, sessionDocId);
+    }
+
+    function isValidNawistudioSessionUpdate(data, sessionDocId) {
+      return hasOnlyAllowedUpdatedFields(nawistudioSessionAllowedFields()) &&
+             hasRequiredFields(nawistudioSessionRequiredFields()) &&
+             data.id == resource.data.id &&
+             data.authorId == resource.data.authorId &&
+             data.createdAt == resource.data.createdAt &&
+             isValidNawistudioSessionFields(data, sessionDocId);
+    }
+
+    function nawistudioSharedAllowedFields() {
+      return [
+        'code', 'title', 'kind', 'authorId', 'authorName',
+        'summary', 'r2Key', 'inlinePayloadJson', 'createdAt', 'updatedAt'
+      ];
+    }
+
+    function nawistudioSharedRequiredFields() {
+      return [
+        'code', 'title', 'kind', 'authorId', 'authorName',
+        'summary', 'createdAt', 'updatedAt'
+      ];
+    }
+
+    function isValidNawistudioSharedFields(data, shareCode) {
+      return shareCode.matches('^[A-Z0-9]{4,8}$') &&
+             reqStr(data, 'code', 4, 8) && data.code == shareCode &&
+             reqStr(data, 'title', 1, 150) &&
+             (data.kind is string && data.kind in ['figure', 'solids-task', 'algebra-task', 'worksheet']) &&
+             reqStr(data, 'authorId', 1, 128) &&
+             reqStr(data, 'authorName', 1, 150) &&
+             reqStr(data, 'summary', 0, 400) &&
+             optPrefixedStr(data, 'r2Key', '^nawistudio/.*', 256) &&
+             optStr(data, 'inlinePayloadJson', 400000) &&
+             (data.createdAt is number && data.createdAt >= 0) &&
+             (data.updatedAt is number && data.updatedAt >= 0);
+    }
+
+    function isValidNawistudioSharedCreate(data, shareCode) {
+      return data.keys().size() <= 10 &&
+             hasOnlyAllowedFields(nawistudioSharedAllowedFields()) &&
+             hasRequiredFields(nawistudioSharedRequiredFields()) &&
+             isValidNawistudioSharedFields(data, shareCode);
+    }
+
+    function isValidNawistudioSharedUpdate(data, shareCode) {
+      return hasOnlyAllowedUpdatedFields(nawistudioSharedAllowedFields()) &&
+             hasRequiredFields(nawistudioSharedRequiredFields()) &&
+             data.code == resource.data.code &&
+             data.authorId == resource.data.authorId &&
+             data.createdAt == resource.data.createdAt &&
+             isValidNawistudioSharedFields(data, shareCode);
+    }
+
+    // ===============================================================
     // Collection Rules
     // ===============================================================
 
@@ -1335,6 +1466,22 @@ service cloud.firestore {
       allow create: if isValidLernrallyeSetCreate(request.resource.data, setId);
       allow update: if isValidLernrallyeSetUpdate(request.resource.data, setId);
       allow delete: if setId.matches('^[A-Z0-9]{4,8}$');
+    }
+
+    // HBS NaWi Studio: Sitzungen
+    match /hbs_nawistudio_sessions/{sessionDocId} {
+      allow read: if true;
+      allow create: if isValidNawistudioSessionCreate(request.resource.data, sessionDocId);
+      allow update: if isValidNawistudioSessionUpdate(request.resource.data, sessionDocId);
+      allow delete: if sessionDocId.matches('^[a-z0-9_-]{1,64}_[a-z0-9_-]{4,64}$');
+    }
+
+    // HBS NaWi Studio: Geteilte Inhalte
+    match /hbs_nawistudio_shared/{shareCode} {
+      allow read: if true;
+      allow create: if isValidNawistudioSharedCreate(request.resource.data, shareCode);
+      allow update: if isValidNawistudioSharedUpdate(request.resource.data, shareCode);
+      allow delete: if shareCode.matches('^[A-Z0-9]{4,8}$');
     }
 
     // Default Deny: alle nicht gelisteten & eingestellten Collections (z. B. alter Kalender) sperren

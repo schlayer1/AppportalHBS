@@ -2,10 +2,40 @@ import { ChangelogRelease } from '../types/requestTypes';
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
   {
+    version: '3.12.0',
+    title: 'Neue MINT-Werkbank: NaWi Studio (116 Figuren, 3D-Körper-Labor, Algebra-Kacheln & Cloud-Sync)',
+    date: '06. Dezember 2026',
+    isLatest: true,
+    highlight: 'Das neue „NaWi Studio“ (https://nawistudio.vercel.app/) ist ab sofort im App-Portal unter „Schüler & Unterricht“ sowie „Lehrerzimmer & Kollegium“ verankert: Es bündelt 116 deutsche MINT-Generatoren und interaktive Editoren für Mathematik, Physik, Chemie und Biologie inklusive 3D-Körper-Labor, Algebra-Kachel-Waage, DIN-A4-Sammel-Arbeitsblatt und dauerhafter Sitzungsspeicherung in Firebase & Cloudflare R2.',
+    items: [
+      {
+        id: 'cl-3120-1',
+        type: 'neu',
+        title: '116 MINT-Figuren & Editoren in einer gemeinsamen Schul-App',
+        description: 'Umfasst Geometrie, Funktionsgraphen, Statistik, Mechanik, DIN-EN-60617 Schaltpläne, Strahlenoptik, alle 118 Bohr-Atommodelle, Organik-Strukturformel-Editor, Genetik (Punnett/Stammbaum), Zellschemata und 20 gezielte Regelschul-Erweiterungen – mit ziehbaren Labels, Lücken-Modus und 1-Klick PNG/SVG-Export.',
+        badge: 'Mathe · Physik · Chemie · Bio'
+      },
+      {
+        id: 'cl-3120-2',
+        type: 'neu',
+        title: 'Interaktives 3D-Körper-Labor & Algebra-Kachel-Labor mit Schüler-QR-Code',
+        description: 'Drehbare 3D-Körper (inkl. Einheitswürfel, Körpernetz & Querschnitt) sowie Algebra-Kachel-Waage (Gleichungen lösen, Multiplizieren, Faktorisieren) lassen sich per Direktlink oder 6-stelligem Tafelcode ohne Login auf Schüler-iPads freigeben.',
+        badge: '3D-Körper & Algebra'
+      },
+      {
+        id: 'cl-3120-3',
+        type: 'neu',
+        title: 'Kollegiums-Cloud (Firebase + Cloudflare R2) & DIN-A4-Arbeitsblatt-Studio',
+        description: 'Lehrkräfte melden sich per bekannter HBS-PIN an, sichern komplette Arbeitssitzungen und Arbeitsblätter dauerhaft in Firebase + Cloudflare R2 (nawistudio/) und teilen Vorlagen im Kollegiums-Pool.',
+        badge: 'Firebase & R2 Sync'
+      }
+    ]
+  },
+  {
     version: '3.11.0',
     title: 'Neue Unterrichts-App: HBS Lern-Rallye (3D) für Mathe, Deutsch, Englisch & eigene Cloud-Sets',
     date: '30. November 2026',
-    isLatest: true,
+    isLatest: false,
     highlight: 'Das neue 3D-Lernrennspiel „HBS Lern-Rallye“ (https://lernrallye.vercel.app/) ist ab sofort im App-Portal unter „Schüler & Unterricht“ verfügbar: Trainiert Mathe, Deutsch und Englisch in vier 3D-Welten (Alpen, Wüste, Neon, Schnee) – inklusive speicherbarer Kollegiums-Sets in Firebase + Cloudflare R2 samt Code- und QR-Freigabe für Schülerinnen und Schüler.',
     items: [
       {

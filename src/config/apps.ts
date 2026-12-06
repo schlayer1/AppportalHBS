@@ -749,6 +749,51 @@ export const SCHOOL_APPS: SchoolApp[] = [
     ]
   },
   {
+    id: "nawistudio",
+    title: "NaWi Studio (Mathe · Physik · Chemie · Biologie)",
+    shortTitle: "NaWi Studio",
+    subtitle: "116 MINT-Figuren, 3D-Körper-Labor, Algebra-Kacheln & A4-Arbeitsblatt",
+    description: "Umfassende deutsche MINT-Grafik- und Interaktions-Werkbank für Unterricht, Klassenarbeiten und Arbeitsblätter: Vereint 116 Generatoren und Editoren aus Mathematik (inkl. 3D-Körper-Labor & Algebra-Kachel-Waage), Physik (DIN-EN-60617 Schaltpläne, Optik, Mechanik), Chemie (Bohr-Modelle für alle 118 Elemente, Titrationskurven, Organik-Editor) und Biologie (Punnett-Quadrate, Zellen, Ökologie). Mit ziehbaren Beschriftungen, Schüler-Lückenmodus, 1-Klick PNG/SVG-Export, A4-Sammel-Arbeitsblatt sowie Cloud-Sitzungen und Tafelcodes über Firebase & Cloudflare R2.",
+    url: "https://nawistudio.vercel.app/",
+    category: "unterricht",
+    categories: ["unterricht", "kollegium"],
+    badge: "Neu: 116 MINT-Module",
+    badgeColor: "teal",
+    icon: "Atom",
+    tags: [
+      "NaWi Studio",
+      "Mathematik",
+      "Physik",
+      "Chemie",
+      "Biologie",
+      "3D-Körper",
+      "Algebra-Kacheln",
+      "Schaltplan",
+      "Koordinatensystem",
+      "Arbeitsblatt",
+      "SVG",
+      "Cloud-Sitzungen",
+      "QR-Code"
+    ],
+    isFeaturedStudentQr: true,
+    offlineReady: true,
+    privacyBadge: "DSGVO & Cloud-Sync",
+    pedagogicalValue: "Erspart Lehrkräften mühsames Zeichnen maßstäblicher Abbildungen, ermöglicht interaktive Erkundungen am Smartboard und auf Schüler-iPads (3D-Körper & Algebra-Kacheln) per Tafelcode/QR-Code und liefert druckfertige A4-Arbeitsblätter.",
+    quickGuide: [
+      "NaWi Studio direkt am Smartboard oder per QR-Code unter nawistudio.vercel.app öffnen (Schüler benötigen keinen Login).",
+      "Fachbereich (Mathe, Physik, Chemie, Biologie), 3D-Körper-Labor oder Algebra-Kachel-Labor wählen, Maße einstellen und bei Bedarf den Lücken-Modus aktivieren.",
+      "Grafik direkt als hochauflösendes PNG/SVG kopieren, aufs A4-Sammel-Arbeitsblatt legen oder per HBS-PIN dauerhaft in Firebase & Cloudflare R2 sichern."
+    ],
+    shortcuts: [
+      { label: "Mathematik", url: "https://nawistudio.vercel.app/#mathe" },
+      { label: "3D-Körper-Labor", url: "https://nawistudio.vercel.app/#koerper-labor" },
+      { label: "Algebra-Kacheln", url: "https://nawistudio.vercel.app/#algebra-kacheln" },
+      { label: "Physik", url: "https://nawistudio.vercel.app/#physik" },
+      { label: "Chemie", url: "https://nawistudio.vercel.app/#chemie" },
+      { label: "Biologie", url: "https://nawistudio.vercel.app/#biologie" }
+    ]
+  },
+  {
     id: "tinywow",
     title: "TinyWow (Online-Werkzeuge)",
     shortTitle: "TinyWow",
