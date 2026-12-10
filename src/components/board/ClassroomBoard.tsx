@@ -25,6 +25,7 @@ import { StickersWidget } from './widgets/StickersWidget';
 import { ScoreboardWidget } from './widgets/ScoreboardWidget';
 import { WebcamWidget } from './widgets/WebcamWidget';
 import { VideoWidget } from './widgets/VideoWidget';
+import { FokusVideoWidget } from './widgets/FokusVideoWidget';
 import { EmbedWidget } from './widgets/EmbedWidget';
 import { PdfViewerWidget } from './widgets/PdfViewerWidget';
 import { HyperlinkWidget } from './widgets/HyperlinkWidget';
@@ -52,6 +53,7 @@ import {
   Trophy,
   Camera,
   Video,
+  Clapperboard,
   Globe,
   Link as LinkIcon,
   BarChart3,
@@ -76,9 +78,10 @@ import { BoardDrawingCanvas } from './BoardDrawingCanvas';
 interface ClassroomBoardProps {
   onExit: () => void;
   isGuest?: boolean;
+  onOpenFokusVideoStudio?: (youtubeId?: string) => void;
 }
 
-export const ClassroomBoard: React.FC<ClassroomBoardProps> = ({ onExit, isGuest }) => {
+export const ClassroomBoard: React.FC<ClassroomBoardProps> = ({ onExit, isGuest, onOpenFokusVideoStudio }) => {
   const {
     screens,
     activeScreen,
@@ -425,7 +428,20 @@ export const ClassroomBoard: React.FC<ClassroomBoardProps> = ({ onExit, isGuest 
               widgetContent = <WebcamWidget />;
             } else if (widget.type === 'video') {
               widgetIcon = <Video className="w-4 h-4 text-red-500" />;
-              widgetContent = <VideoWidget />;
+              widgetContent = (
+                <VideoWidget
+                  onOpenAsFokusVideo={!isGuest ? onOpenFokusVideoStudio : undefined}
+                />
+              );
+            } else if (widget.type === 'fokus-video') {
+              widgetIcon = <Clapperboard className="w-4 h-4 text-rose-600" />;
+              widgetContent = (
+                <FokusVideoWidget
+                  data={widget.data}
+                  onUpdateData={(d) => updateWidgetData(widget.id, d)}
+                  onOpenStudio={!isGuest ? onOpenFokusVideoStudio : undefined}
+                />
+              );
             } else if (widget.type === 'embed') {
               widgetIcon = <Globe className="w-4 h-4 text-hbs-teal-deep" />;
               widgetContent = <EmbedWidget />;

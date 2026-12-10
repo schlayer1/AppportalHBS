@@ -163,6 +163,31 @@ rules_version = '2';
 //   - createdAt (immutable number >= 0)
 //   - updatedAt (required number >= 0)
 //
+// Collection: hbs_fokus_videos/{videoCode} (Fokus-Video)
+//   Document ID: ^[A-Z0-9]{6}$
+//   - id (immutable string 6, == videoCode)
+//   - code (immutable string 6, == videoCode)
+//   - youtubeId (required string, matches ^[A-Za-z0-9_-]{11}$)
+//   - title (required string 1..200)
+//   - channel (required string 1..120)
+//   - durationSec? (optional number 1..86400 or null)
+//   - subject? (optional string <= 60 or null)
+//   - grade? (optional string <= 40 or null)
+//   - startSec (required number 0..86400)
+//   - endSec (required field: null or number > 0 && <= 86400)
+//   - startQuestion (required string 0..500)
+//   - pauses (required list, size <= 30)
+//   - endQuestion (required string 0..500)
+//   - countdownEnabled (required bool)
+//   - captionsEnabled (required bool)
+//   - playbackRate (required number: 0.75 | 1 | 1.25)
+//   - cleanScreen (required bool)
+//   - sharedWithSchool (required bool)
+//   - authorId (immutable string 1..128)
+//   - authorName (required string 1..150)
+//   - createdAt (immutable number >= 0)
+//   - updatedAt (required number >= 0)
+//
 // ===============================================================
 
 service cloud.firestore {
@@ -1262,6 +1287,72 @@ service cloud.firestore {
     }
 
     // ===============================================================
+    // Domain Validators: Fokus-Video
+    // ===============================================================
+
+    function fokusVideoAllowedFields() {
+      return [
+        'id', 'code', 'youtubeId', 'title', 'channel', 'durationSec',
+        'subject', 'grade', 'startSec', 'endSec', 'startQuestion',
+        'pauses', 'endQuestion', 'countdownEnabled', 'captionsEnabled',
+        'playbackRate', 'cleanScreen', 'sharedWithSchool', 'authorId',
+        'authorName', 'createdAt', 'updatedAt'
+      ];
+    }
+
+    function fokusVideoRequiredFields() {
+      return [
+        'id', 'code', 'youtubeId', 'title', 'channel', 'startSec', 'endSec',
+        'startQuestion', 'pauses', 'endQuestion', 'countdownEnabled',
+        'captionsEnabled', 'playbackRate', 'cleanScreen', 'sharedWithSchool',
+        'authorId', 'authorName', 'createdAt', 'updatedAt'
+      ];
+    }
+
+    function isValidFokusVideoFields(data, videoCode) {
+      return videoCode.matches('^[A-Z0-9]{6}$') &&
+             reqStr(data, 'id', 6, 6) && data.id == videoCode &&
+             reqStr(data, 'code', 6, 6) && data.code == videoCode &&
+             (data.youtubeId is string && data.youtubeId.matches('^[A-Za-z0-9_-]{11}$')) &&
+             reqStr(data, 'title', 1, 200) &&
+             reqStr(data, 'channel', 1, 120) &&
+             optNumRange(data, 'durationSec', 1, 86400) &&
+             optStr(data, 'subject', 60) &&
+             optStr(data, 'grade', 40) &&
+             (data.startSec is number && data.startSec >= 0 && data.startSec <= 86400) &&
+             (data.endSec == null || (data.endSec is number && data.endSec > 0 && data.endSec <= 86400)) &&
+             reqStr(data, 'startQuestion', 0, 500) &&
+             (data.pauses is list && data.pauses.size() <= 30) &&
+             reqStr(data, 'endQuestion', 0, 500) &&
+             (data.countdownEnabled is bool) &&
+             (data.captionsEnabled is bool) &&
+             (data.playbackRate is number && data.playbackRate in [0.75, 1, 1.25]) &&
+             (data.cleanScreen is bool) &&
+             (data.sharedWithSchool is bool) &&
+             reqStr(data, 'authorId', 1, 128) &&
+             reqStr(data, 'authorName', 1, 150) &&
+             (data.createdAt is number && data.createdAt >= 0) &&
+             (data.updatedAt is number && data.updatedAt >= 0);
+    }
+
+    function isValidFokusVideoCreate(data, videoCode) {
+      return data.keys().size() <= 22 &&
+             hasOnlyAllowedFields(fokusVideoAllowedFields()) &&
+             hasRequiredFields(fokusVideoRequiredFields()) &&
+             isValidFokusVideoFields(data, videoCode);
+    }
+
+    function isValidFokusVideoUpdate(data, videoCode) {
+      return hasOnlyAllowedUpdatedFields(fokusVideoAllowedFields()) &&
+             hasRequiredFields(fokusVideoRequiredFields()) &&
+             data.id == resource.data.id &&
+             data.code == resource.data.code &&
+             data.authorId == resource.data.authorId &&
+             data.createdAt == resource.data.createdAt &&
+             isValidFokusVideoFields(data, videoCode);
+    }
+
+    // ===============================================================
     // Collection Rules
     // ===============================================================
 
@@ -1482,6 +1573,14 @@ service cloud.firestore {
       allow create: if isValidNawistudioSharedCreate(request.resource.data, shareCode);
       allow update: if isValidNawistudioSharedUpdate(request.resource.data, shareCode);
       allow delete: if shareCode.matches('^[A-Z0-9]{4,8}$');
+    }
+
+    // Fokus-Video: Geteilte YouTube-Fokus-Videos
+    match /hbs_fokus_videos/{videoCode} {
+      allow read: if true;
+      allow create: if isValidFokusVideoCreate(request.resource.data, videoCode);
+      allow update: if isValidFokusVideoUpdate(request.resource.data, videoCode);
+      allow delete: if videoCode.matches('^[A-Z0-9]{6}$');
     }
 
     // Default Deny: alle nicht gelisteten & eingestellten Collections (z. B. alter Kalender) sperren

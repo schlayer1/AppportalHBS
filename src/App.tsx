@@ -38,7 +38,10 @@ import type { OncooSession } from './types/oncooTypes';
 
 const GruppenDashboard = lazy(() => import('./components/gruppen/GruppenDashboard').then(m => ({ default: m.GruppenDashboard })));
 const GruppenStudentClient = lazy(() => import('./components/gruppen/GruppenStudentClient').then(m => ({ default: m.GruppenStudentClient })));
+const FokusVideoDashboard = lazy(() => import('./components/fokusvideo/FokusVideoDashboard').then(m => ({ default: m.FokusVideoDashboard })));
+const FokusVideoStudentPlayer = lazy(() => import('./components/fokusvideo/FokusVideoStudentPlayer').then(m => ({ default: m.FokusVideoStudentPlayer })));
 import type { TargetPreset } from './components/tools/TableTentGeneratorModal';
+import { sendFokusVideoToBoardStorage } from './services/fokusVideoService';
 
 // Lazy-loaded heavy modal dialogues
 const InstallGuideModal = lazy(() => import('./components/InstallGuideModal').then(m => ({ default: m.InstallGuideModal })));
@@ -80,6 +83,7 @@ const VIEW_TO_HASH: Partial<Record<ViewMode, string>> = {
   oncoo: '#oncoo',
   gruppen: '#gruppen',
   sitzplan: '#sitzplan',
+  'fokus-video': '#fokus-video',
   ablage: '#ablage',
   'html-werkstatt': '#html-werkstatt',
 };
@@ -144,6 +148,7 @@ export default function App() {
       if (hash === '#oncoo' || hash.startsWith('#oncoo/')) return 'oncoo';
       if (hash === '#gruppen' || hash.startsWith('#gruppen/')) return 'gruppen';
       if (hash === '#sitzplan' || hash.startsWith('#sitzplan/')) return 'sitzplan';
+      if (hash === '#fokus-video' || hash.startsWith('#fokus-video/')) return 'fokus-video';
       if (hash === '#tafel') return 'tafel';
       if (hash === '#ablage' || hash === '#files') return 'ablage';
       if (hash === '#html-werkstatt') return 'html-werkstatt';
@@ -165,7 +170,7 @@ export default function App() {
   // Track app usage when dedicated tool view is active (cross-device & user-attributed in Firestore)
   useEffect(() => {
     if (!isAuthenticated) return;
-    if (viewMode === 'tafel' || viewMode === 'kahoot' || viewMode === 'menti' || viewMode === 'oncoo' || viewMode === 'gruppen' || viewMode === 'sitzplan' || viewMode === 'ablage' || viewMode === 'html-werkstatt') {
+    if (viewMode === 'tafel' || viewMode === 'kahoot' || viewMode === 'menti' || viewMode === 'oncoo' || viewMode === 'gruppen' || viewMode === 'sitzplan' || viewMode === 'fokus-video' || viewMode === 'ablage' || viewMode === 'html-werkstatt') {
       recordAppLaunch(viewMode, {
         userId: currentUser?.id || (isGuest ? 'guest' : 'unbekannt'),
         userName: currentUser ? formatTeacherName(currentUser) : isGuest ? 'Tafel-Gast' : 'Unbekannt',
@@ -239,6 +244,7 @@ export default function App() {
     setMentiSubView('dashboard');
     setKahootSubView('dashboard');
     setOncooSubView('dashboard');
+    setPreloadedFokusVideoId(undefined);
     pushPortalHash('');
     setViewMode(preferredPortalView);
   }, [preferredPortalView]);
@@ -274,6 +280,9 @@ export default function App() {
   // Oncoo session state
   const [activeOncooPresentationSession, setActiveOncooPresentationSession] = useState<OncooSession | null>(null);
   const [oncooSubView, setOncooSubView] = useState<'dashboard' | 'presenter'>('dashboard');
+
+  // Fokus-Video preselected YouTube ID (e.g. from VideoWidget)
+  const [preloadedFokusVideoId, setPreloadedFokusVideoId] = useState<string | undefined>(undefined);
 
   // Favorites Hook with live Cloud & Cross-Device synchronization
   const { favorites, toggleFavorite, isFavorite, hasFavorites } = useFavorites(
@@ -338,6 +347,8 @@ export default function App() {
           return;
         }
         setViewMode('sitzplan');
+      } else if (hash === '#fokus-video' || hash.startsWith('#fokus-video/')) {
+        setViewMode('fokus-video');
       } else if (hash === '#tafel') {
         setViewMode('tafel');
       } else if (hash === '#ablage' || hash === '#files') {
@@ -393,7 +404,7 @@ export default function App() {
         setKahootSubView('dashboard');
         setOncooSubView('dashboard');
         setViewMode((prev) => {
-          if (prev === 'menti' || prev === 'kahoot' || prev === 'oncoo' || prev === 'gruppen' || prev === 'sitzplan' || prev === 'tafel' || prev === 'ablage' || prev === 'html-werkstatt') {
+          if (prev === 'menti' || prev === 'kahoot' || prev === 'oncoo' || prev === 'gruppen' || prev === 'sitzplan' || prev === 'fokus-video' || prev === 'tafel' || prev === 'ablage' || prev === 'html-werkstatt') {
             return preferredPortalView;
           }
           return prev;
@@ -605,6 +616,30 @@ export default function App() {
     );
   }
 
+  // Check if student is accessing Fokus-Video via QR code, Code or Link (bypass password gate)
+  const isFokusVideoStudent = typeof window !== 'undefined' && (
+    window.location.search.includes('fokusvideo=') ||
+    window.location.search.includes('fv=') ||
+    window.location.hash.includes('fokusvideo=') ||
+    window.location.hash.includes('fv=')
+  );
+
+  if (isFokusVideoStudent) {
+    return (
+      <Suspense fallback={<LoadingSpinner message="Fokus-Video wird geladen..." />}>
+        <FokusVideoStudentPlayer
+          onClose={() => {
+            const url = new URL(window.location.href);
+            url.searchParams.delete('fokusvideo');
+            url.searchParams.delete('fv');
+            window.history.replaceState({}, '', url.pathname);
+            window.location.reload();
+          }}
+        />
+      </Suspense>
+    );
+  }
+
   // Check if student is accessing shared blackboard via QR code (bypass password gate)
   const isBoardShare = typeof window !== 'undefined' && (
     window.location.search.includes('boardShare=') || 
@@ -654,6 +689,10 @@ export default function App() {
               }
             }} 
             isGuest={isGuest}
+            onOpenFokusVideoStudio={(youtubeId) => {
+              setPreloadedFokusVideoId(youtubeId);
+              applyViewModeChange('fokus-video');
+            }}
           />
         </Suspense>
       </ErrorBoundary>
@@ -814,6 +853,41 @@ export default function App() {
       <ErrorBoundary fallbackTitle="Fehler beim Laden von HBS Sitzplan" onReset={handleExitToPortal}>
         <Suspense fallback={<LoadingSpinner message="HBS Sitzplan wird geladen..." />}>
           <SitzplanDashboard onBackToPortal={handleExitToPortal} />
+        </Suspense>
+      </ErrorBoundary>
+    );
+  }
+
+  // Fullscreen / Dedicated HBS Fokus-Video Studio (Ablenkungsfreie Unterrichtsvideos + KI + Tafel)
+  if (viewMode === 'fokus-video' && !isGuest) {
+    return (
+      <ErrorBoundary fallbackTitle="Fehler beim Laden von Fokus-Video" onReset={handleExitToPortal}>
+        <Suspense fallback={<LoadingSpinner message="Fokus-Video wird geladen..." />}>
+          <FokusVideoDashboard
+            onBackToPortal={handleExitToPortal}
+            initialVideoId={preloadedFokusVideoId}
+            onSendToBoard={(video) => {
+              sendFokusVideoToBoardStorage(video);
+              applyViewModeChange('tafel');
+            }}
+            onOpenTableTentWithCode={(code) => {
+              setTableTentInitialConfig({ preset: 'fokusvideo', pinCode: code });
+              setIsTableTentOpen(true);
+            }}
+          />
+        </Suspense>
+        <Suspense fallback={null}>
+          {isTableTentOpen && (
+            <TableTentGeneratorModal
+              isOpen={isTableTentOpen}
+              onClose={() => {
+                setIsTableTentOpen(false);
+                setTableTentInitialConfig({});
+              }}
+              initialPreset={tableTentInitialConfig.preset}
+              initialPinCode={tableTentInitialConfig.pinCode}
+            />
+          )}
         </Suspense>
       </ErrorBoundary>
     );

@@ -162,7 +162,18 @@ export default async function handler(req: any, res: any) {
 
         if (response.ok && data) {
           const firstCandidate = data.candidates?.[0];
-          const text = firstCandidate?.content?.parts?.[0]?.text;
+          const parts: any[] = Array.isArray(firstCandidate?.content?.parts)
+            ? firstCandidate.content.parts
+            : [];
+          const nonThoughtParts = parts.filter(
+            (p) => !p?.thought && typeof p?.text === 'string' && p.text.trim().length > 0
+          );
+          const text =
+            nonThoughtParts.length > 0
+              ? nonThoughtParts.map((p) => p.text).join('\n')
+              : typeof parts[0]?.text === 'string'
+                ? parts[0].text
+                : undefined;
           if (typeof text === 'string' && text.trim().length > 0) {
             return res.status(200).json({ text, model: currentModel });
           }

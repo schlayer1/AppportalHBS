@@ -265,6 +265,10 @@ export const useBoardManager = () => {
       w = 440;
       h = 330;
       defaultTitle = 'Video & YouTube-Suche';
+    } else if (type === 'fokus-video') {
+      w = 560;
+      h = 430;
+      defaultTitle = 'Fokus-Video';
     } else if (type === 'embed') {
       w = 420;
       h = 360;

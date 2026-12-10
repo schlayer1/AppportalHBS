@@ -13,7 +13,7 @@ interface TableTentGeneratorModalProps {
   initialPinCode?: string;
 }
 
-export type TargetPreset = 'portal' | 'menti' | 'kahoot' | 'oncoo' | 'gruppen' | 'tafel' | 'custom';
+export type TargetPreset = 'portal' | 'menti' | 'kahoot' | 'oncoo' | 'gruppen' | 'fokusvideo' | 'tafel' | 'custom';
 
 export const TableTentGeneratorModal: React.FC<TableTentGeneratorModalProps> = ({
   isOpen,
@@ -62,6 +62,8 @@ export const TableTentGeneratorModal: React.FC<TableTentGeneratorModalProps> = (
     finalUrl = pinCode.trim() ? `${baseUrl}?oncoo=${pinCode.trim()}` : `${baseUrl}#oncoo`;
   } else if (preset === 'gruppen') {
     finalUrl = pinCode.trim() ? `${baseUrl}?gruppen=${pinCode.trim()}` : `${baseUrl}#gruppen`;
+  } else if (preset === 'fokusvideo') {
+    finalUrl = pinCode.trim() ? `${baseUrl}?fokusvideo=${pinCode.trim().toUpperCase()}` : `${baseUrl}?fokusvideo=eingabe`;
   } else if (preset === 'tafel') {
     finalUrl = `${baseUrl}?board=guest`;
   } else if (preset === 'custom') {
@@ -85,6 +87,9 @@ export const TableTentGeneratorModal: React.FC<TableTentGeneratorModalProps> = (
     } else if (p === 'gruppen') {
       setTitle('HBS Gruppen per QR-Code');
       setSubtitle('Scannen, um deine Gruppe & Station zu ziehen');
+    } else if (p === 'fokusvideo') {
+      setTitle('HBS Fokus-Video • Lernauftrag');
+      setSubtitle('Scannen & Video mit Denkpausen abspielen');
     } else if (p === 'tafel') {
       setTitle('Digitale Tafel • Schüleransicht');
       setSubtitle('Tafelbild live auf deinem Gerät ansehen');
@@ -188,6 +193,7 @@ export const TableTentGeneratorModal: React.FC<TableTentGeneratorModalProps> = (
               { id: 'kahoot', label: 'HBS Kahoot!' },
               { id: 'oncoo', label: 'HBS Oncoo' },
               { id: 'gruppen', label: 'HBS Gruppenlos (QR)' },
+              { id: 'fokusvideo', label: 'Fokus-Video' },
               { id: 'tafel', label: 'Digitale Tafel' },
               { id: 'custom', label: 'Eigener Link' },
             ].map(item => (
@@ -207,7 +213,7 @@ export const TableTentGeneratorModal: React.FC<TableTentGeneratorModalProps> = (
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
-            {(preset === 'menti' || preset === 'kahoot' || preset === 'oncoo' || preset === 'gruppen') && (
+            {(preset === 'menti' || preset === 'kahoot' || preset === 'oncoo' || preset === 'gruppen' || preset === 'fokusvideo') && (
               <div>
                 <label className="text-[10px] font-black uppercase text-slate-500 block mb-1">
                   Optionaler Sitzungs-PIN / Code:

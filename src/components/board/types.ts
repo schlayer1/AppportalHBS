@@ -21,6 +21,7 @@ export type BoardWidgetType =
   | 'qr-code'
   | 'hyperlink'
   | 'video'
+  | 'fokus-video'
   | 'embed'
   | 'webcam'
   | 'pdf'
