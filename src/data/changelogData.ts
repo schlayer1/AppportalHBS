@@ -2,10 +2,33 @@ import { ChangelogRelease } from '../types/requestTypes';
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
   {
+    version: '3.13.0',
+    title: 'Neue Kollegiums-Werkbank: HBS Game Design Werkstatt (8-Stationen-Promptlabor)',
+    date: '07. Dezember 2026',
+    isLatest: true,
+    highlight: 'Die neue „HBS Game Design Werkstatt“ im HBS-Skyline-Design (https://gamedesign-hbs.vercel.app/) ergänzt das App-Portal unter „Lehrerzimmer & Kollegium“: Lehrkräfte entwickeln in 8 interaktiven Atelier-Stationen aus Lernziel, Material und Lernerlebnis einen strukturierten Start-Prompt für KI-gestütztes Lernspiel-Design nach dem ICAP-Modell.',
+    items: [
+      {
+        id: 'cl-3130-1',
+        type: 'neu',
+        title: '8-Stationen-Kamerafahrt durch das HBS Pixel-Art-Atelier',
+        description: 'Geführter Workflow vom Lernziel über Materialschutzmarken, Denkhandlung und Erleben bis zum druckfertigen Prompt mit Abreißkante, Live-Vorschau und Zwischenspeicherung.',
+        badge: 'HBS Skyline & ICAP'
+      },
+      {
+        id: 'cl-3130-2',
+        type: 'neu',
+        title: '100 % lokal im Browser, DSGVO-konform & JSON-Export/Import',
+        description: 'Keine Anmeldung und keine Datenübertragung an Server; Eingaben werden lokal gesichert und können als .txt oder .json exportiert und wieder geladen werden.',
+        badge: 'Datenschutz & Export'
+      }
+    ]
+  },
+  {
     version: '3.12.0',
     title: 'Neue MINT-Werkbank: NaWi Studio (116 Figuren, 3D-Körper-Labor, Algebra-Kacheln & Cloud-Sync)',
     date: '06. Dezember 2026',
-    isLatest: true,
+    isLatest: false,
     highlight: 'Das neue „NaWi Studio“ (https://nawistudio.vercel.app/) ist ab sofort im App-Portal unter „Schüler & Unterricht“ sowie „Lehrerzimmer & Kollegium“ verankert: Es bündelt 116 deutsche MINT-Generatoren und interaktive Editoren für Mathematik, Physik, Chemie und Biologie inklusive 3D-Körper-Labor, Algebra-Kachel-Waage, DIN-A4-Sammel-Arbeitsblatt und dauerhafter Sitzungsspeicherung in Firebase & Cloudflare R2.',
     items: [
       {

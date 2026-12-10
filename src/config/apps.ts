@@ -794,6 +794,38 @@ export const SCHOOL_APPS: SchoolApp[] = [
     ]
   },
   {
+    id: "gamedesign-werkstatt",
+    title: "HBS Game Design Werkstatt (KI-Promptlabor)",
+    shortTitle: "HBS Game Design",
+    subtitle: "8-Stationen-Atelier, ICAP-Didaktik & 1:1 Start-Prompt für Lernspiele",
+    description: "Interaktive 8-Stationen-Werkbank im HBS-Skyline-Atelier für das Kollegium: Lehrkräfte entwickeln Schritt für Schritt aus Fach, Lerngruppe, Lernziel, eigenem Material und gewünschtem Lernerlebnis einen didaktisch fundierten Game-Design-Startprompt (inkl. ICAP-Modell nach Chi & Wylie, Prompt-Injection-Schutz für eingefügte Texte, Vertical-Slice- & Asset-Plan sowie JSON-Sicherung) – 100 % lokal im Browser ohne Datenübertragung.",
+    url: "https://gamedesign-hbs.vercel.app/",
+    category: "kollegium",
+    categories: ["kollegium", "unterricht"],
+    badge: "Neu: 8-Stationen-Labor",
+    badgeColor: "teal",
+    icon: "Gamepad2",
+    tags: [
+      "Game Design",
+      "Lernspiel",
+      "Promptlabor",
+      "ICAP-Modell",
+      "KI-Didaktik",
+      "Kollegium",
+      "Ohne Login",
+      "Offline-fähig"
+    ],
+    isFeaturedStudentQr: false,
+    offlineReady: true,
+    privacyBadge: "100% Lokal & DSGVO-konform",
+    pedagogicalValue: "Übersetzt pädagogische Lernziele und Unterrichtsmaterialien automatisch in strukturierte Game-Design-Prompts – ganz ohne Vorkenntnisse in Spielmechanik oder Programmierung.",
+    quickGuide: [
+      "Im HBS-Atelier auf 'Klicke, um weiterzumachen' tippen und die 8 Stationen (Sofa bis Drucker) durchlaufen.",
+      "Fach, Lerngruppe, Lernziel, Material und gewünschtes Lernerlebnis angeben – offene Punkte werden gezielt als Rückfragen an die KI formuliert.",
+      "Fertigen Start-Prompt an Station 8 kopieren (oder als .txt/.json sichern) und in Claude, ChatGPT oder Gemini einfügen."
+    ]
+  },
+  {
     id: "tinywow",
     title: "TinyWow (Online-Werkzeuge)",
     shortTitle: "TinyWow",
