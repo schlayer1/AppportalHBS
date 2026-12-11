@@ -28,7 +28,7 @@ interface KahootDashboardProps {
   onBackToPortal: () => void;
   onEditGame: (game: KahootGame) => void;
   onStartGame: (game: KahootGame) => void;
-  preloadedMaterial?: { topic?: string; contextText?: string } | null;
+  preloadedMaterial?: { topic?: string; contextText?: string; subject?: string; grade?: string } | null;
 }
 
 const SUBJECT_LIST = [
@@ -595,8 +595,12 @@ export const KahootDashboard: React.FC<KahootDashboardProps> = ({
         isOpen={isAiModalOpen}
         onClose={() => setIsAiModalOpen(false)}
         onImportQuestions={handleImportAiQuestions}
-        defaultSubject={targetGameForAi?.subject || selectedSubject !== 'Alle Fächer' ? selectedSubject : 'Mathematik'}
-        defaultGrade={targetGameForAi?.grade || 'Klasse 7'}
+        defaultSubject={
+          preloadedMaterial?.subject ||
+          targetGameForAi?.subject ||
+          (selectedSubject !== 'Alle Fächer' ? selectedSubject : 'Mathematik')
+        }
+        defaultGrade={preloadedMaterial?.grade || targetGameForAi?.grade || 'Klasse 7'}
         initialTopic={preloadedMaterial?.topic}
         initialContextText={preloadedMaterial?.contextText}
         onOpenSettings={() => {

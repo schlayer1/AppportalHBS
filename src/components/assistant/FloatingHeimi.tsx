@@ -2,12 +2,23 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { MessageCircle, Sparkles } from 'lucide-react';
 import { ExternalLink, SchoolApp } from '../../config/apps';
 import { askPortalAssistant } from '../../services/portalAssistantService';
-import { AssistantAction, AssistantMessage } from '../../types/assistantTypes';
+import {
+  getVisibleStorageFileById,
+  searchVisibleStorage,
+} from '../../services/storageSearchService';
+import {
+  AssistantAction,
+  AssistantAttachment,
+  AssistantMessage,
+  StorageSearchHit,
+} from '../../types/assistantTypes';
+import { loadR2StorageFileAsAttachment } from '../../utils/assistantFileUtils';
 import { HeimiChatPanel } from './HeimiChatPanel';
 
 interface FloatingHeimiProps {
   messages: AssistantMessage[];
   setMessages: React.Dispatch<React.SetStateAction<AssistantMessage[]>>;
+  teacherId?: string;
   isAdmin?: boolean;
   viewMode: string;
   selectedCategory: string;
@@ -15,7 +26,7 @@ interface FloatingHeimiProps {
   favoriteIds: string[];
   apps: SchoolApp[];
   externalLinks: ExternalLink[];
-  onExecuteAction: (action: AssistantAction) => void;
+  onExecuteAction: (action: AssistantAction) => void | Promise<void>;
   onOpenGeminiSettings: () => void;
 }
 
@@ -33,8 +44,8 @@ function getSafeBounds(viewportW: number, viewportH: number) {
   const isMobile = viewportW < 640;
   const minX = 12;
   const maxX = Math.max(minX, viewportW - ORB_WIDTH - 12);
-  const minY = 76; // Abstand zum Sticky-Header
-  const bottomReserve = isMobile ? 84 : 20; // Mobil oberhalb Bottom-Bar
+  const minY = 76;
+  const bottomReserve = isMobile ? 84 : 20;
   const maxY = Math.max(minY, viewportH - ORB_HEIGHT - bottomReserve);
   return { minX, maxX, minY, maxY, isMobile };
 }
@@ -77,6 +88,7 @@ function loadSessionPosition(): OrbPosition | null {
 export const FloatingHeimi: React.FC<FloatingHeimiProps> = ({
   messages,
   setMessages,
+  teacherId,
   isAdmin,
   viewMode,
   selectedCategory,
@@ -89,6 +101,7 @@ export const FloatingHeimi: React.FC<FloatingHeimiProps> = ({
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [isThinking, setIsThinking] = useState(false);
+  const [loadingActionLabel, setLoadingActionLabel] = useState<string | null>(null);
   const [isExpandedWidth, setIsExpandedWidth] = useState(false);
   const [isHovered, setIsHovered] = useState(false);
   const [showIntroBubble, setShowIntroBubble] = useState(true);
@@ -111,6 +124,10 @@ export const FloatingHeimi: React.FC<FloatingHeimiProps> = ({
   const [isDragging, setIsDragging] = useState(false);
   const [dragTiltDeg, setDragTiltDeg] = useState(0);
 
+  const lastAttachedImageDataUrlRef = useRef<string | null>(null);
+  const messagesRef = useRef<AssistantMessage[]>(messages);
+  messagesRef.current = messages;
+
   const dragStateRef = useRef<{
     pointerId: number;
     startClientX: number;
@@ -121,14 +138,12 @@ export const FloatingHeimi: React.FC<FloatingHeimiProps> = ({
     moved: boolean;
   } | null>(null);
 
-  // Auto-hide intro speech bubble after 6s so it never distracts
   useEffect(() => {
     if (!showIntroBubble) return;
     const timer = setTimeout(() => setShowIntroBubble(false), 6000);
     return () => clearTimeout(timer);
   }, [showIntroBubble]);
 
-  // Keep viewport dimensions and clamp orb position on resize
   useEffect(() => {
     const handleResize = () => {
       const w = window.innerWidth;
@@ -142,7 +157,6 @@ export const FloatingHeimi: React.FC<FloatingHeimiProps> = ({
     return () => window.removeEventListener('resize', handleResize);
   }, [hasCustomPosition]);
 
-  // Close panel on Escape key
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -240,25 +254,47 @@ export const FloatingHeimi: React.FC<FloatingHeimiProps> = ({
   };
 
   const handleSendMessage = useCallback(
-    async (rawText: string) => {
+    async (rawText: string, attachments: AssistantAttachment[] = []) => {
       const text = rawText.trim();
-      if (!text || isThinking) return;
+      if ((!text && attachments.length === 0) || isThinking) return;
+
+      const latestImg = attachments.find((a) => a.kind === 'image' && a.previewDataUrl);
+      if (latestImg?.previewDataUrl) {
+        lastAttachedImageDataUrlRef.current = latestImg.previewDataUrl;
+      }
 
       const userMsg: AssistantMessage = {
         id: `usr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         role: 'user',
         text,
         timestamp: Date.now(),
+        attachments: attachments.map((a) => ({
+          name: a.name,
+          kind: a.kind,
+          previewDataUrl: a.previewDataUrl,
+          sourceLabel: a.sourceStorageFileId ? 'Dateiablage' : undefined,
+        })),
       };
 
-      const historyBeforeTurn = [...messages];
+      const historyBeforeTurn = [...messagesRef.current];
       setMessages((prev) => [...prev, userMsg]);
       setIsThinking(true);
 
       try {
+        // Privacy-scoped storage search (errors never break normal chat)
+        let storageHits: StorageSearchHit[] = [];
+        if (text) {
+          try {
+            storageHits = await searchVisibleStorage(text, teacherId, 8);
+          } catch {
+            storageHits = [];
+          }
+        }
+
         const result = await askPortalAssistant({
           history: historyBeforeTurn,
           userText: text,
+          attachments,
           context: {
             isAdmin,
             viewMode,
@@ -267,6 +303,7 @@ export const FloatingHeimi: React.FC<FloatingHeimiProps> = ({
             favoriteIds,
             apps,
             externalLinks,
+            storageHits,
           },
         });
 
@@ -304,8 +341,8 @@ export const FloatingHeimi: React.FC<FloatingHeimiProps> = ({
     },
     [
       isThinking,
-      messages,
       setMessages,
+      teacherId,
       isAdmin,
       viewMode,
       selectedCategory,
@@ -316,22 +353,94 @@ export const FloatingHeimi: React.FC<FloatingHeimiProps> = ({
     ]
   );
 
-  // Compute smart desktop panel coordinates anchored cleanly near Heimi
+  const handlePanelAction = useCallback(
+    async (action: AssistantAction, closeOnNavigate: boolean) => {
+      if (action.type === 'attach_storage_file') {
+        setLoadingActionLabel('Lade Datei aus der Ablage…');
+        try {
+          const storageFile = await getVisibleStorageFileById(action.fileId, teacherId);
+          if (!storageFile) {
+            throw new Error('Datei wurde nicht gefunden oder ist nicht mehr freigegeben.');
+          }
+          const attachment = await loadR2StorageFileAsAttachment(storageFile);
+          setLoadingActionLabel(null);
+          await handleSendMessage(
+            action.followUpPrompt ||
+              `Lies die Datei „${storageFile.name}“ aus meiner Ablage aus und bereite konkrete Vorschläge (z. B. Kahoot, Tafelbild oder HTML-Übung) vor.`,
+            [attachment]
+          );
+        } catch (err: any) {
+          setLoadingActionLabel(null);
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: `err-r2-${Date.now()}`,
+              role: 'assistant',
+              text: err?.message || 'Die Datei konnte nicht aus der Ablage geladen werden.',
+              timestamp: Date.now(),
+              isError: true,
+            },
+          ]);
+        }
+        return;
+      }
+
+      let actionToDispatch: AssistantAction = action;
+      if (
+        action.type === 'send_to_board' &&
+        action.widgetType === 'image' &&
+        action.useAttachedImage &&
+        !action.resolvedImageUrl &&
+        lastAttachedImageDataUrlRef.current
+      ) {
+        actionToDispatch = {
+          ...action,
+          resolvedImageUrl: lastAttachedImageDataUrlRef.current,
+        };
+      }
+
+      if (
+        action.type === 'send_to_board' &&
+        (action.widgetType === 'image' || action.widgetType === 'pdf') &&
+        action.storageFileId
+      ) {
+        setLoadingActionLabel('Bereite Datei für die Digitale Tafel vor…');
+        try {
+          await onExecuteAction(actionToDispatch);
+          if (closeOnNavigate) setIsOpen(false);
+        } finally {
+          setLoadingActionLabel(null);
+        }
+        return;
+      }
+
+      await onExecuteAction(actionToDispatch);
+      if (
+        closeOnNavigate &&
+        (action.type === 'open_view' ||
+          action.type === 'prefill_kahoot' ||
+          action.type === 'prefill_html_werkstatt' ||
+          action.type === 'send_to_board')
+      ) {
+        setIsOpen(false);
+      }
+    },
+    [teacherId, handleSendMessage, setMessages, onExecuteAction]
+  );
+
   const desktopPanelStyle = useMemo<React.CSSProperties>(() => {
     const panelWidth = Math.min(isExpandedWidth ? 560 : 420, viewport.w - 32);
-    const panelHeight = Math.min(620, Math.max(400, viewport.h - 110));
+    const panelHeight = Math.min(640, Math.max(420, viewport.h - 110));
 
     const orbCenterX = position.x + ORB_WIDTH / 2;
     const orbCenterY = position.y + ORB_HEIGHT / 2;
 
-    // Prefer opening to the left if Heimi is in the right half, else to the right
     let left =
       orbCenterX > viewport.w / 2
         ? position.x + ORB_WIDTH - panelWidth
         : position.x;
     left = Math.max(16, Math.min(left, viewport.w - panelWidth - 16));
 
-    // Prefer opening above Heimi if in lower part, else below
     let top =
       orbCenterY > viewport.h * 0.45
         ? position.y - panelHeight - 12
@@ -357,13 +466,11 @@ export const FloatingHeimi: React.FC<FloatingHeimiProps> = ({
       {/* Open Chat Panel */}
       {isOpen && (
         <>
-          {/* Mobile Backdrop */}
           <div
             className="sm:hidden fixed inset-0 z-[45] bg-slate-950/45 backdrop-blur-xs animate-fadeIn"
             onClick={() => setIsOpen(false)}
           />
 
-          {/* Mobile Full-Width Sheet */}
           <section
             aria-label="Heimi KI-Assistent"
             className="sm:hidden fixed inset-x-2.5 bottom-3 top-16 z-50 animate-fadeIn"
@@ -371,17 +478,14 @@ export const FloatingHeimi: React.FC<FloatingHeimiProps> = ({
             <HeimiChatPanel
               messages={messages}
               isThinking={isThinking}
+              loadingActionLabel={loadingActionLabel}
+              teacherId={teacherId}
               isExpandedWidth={isExpandedWidth}
               onToggleExpandedWidth={() => setIsExpandedWidth((v) => !v)}
               hasCustomPosition={hasCustomPosition}
               onResetPosition={handleResetPosition}
               onSendMessage={handleSendMessage}
-              onExecuteAction={(action) => {
-                onExecuteAction(action);
-                if (action.type === 'open_view' || action.type === 'prefill_kahoot') {
-                  setIsOpen(false);
-                }
-              }}
+              onExecuteAction={(action) => handlePanelAction(action, true)}
               onClearChat={() => setMessages([])}
               onOpenGeminiSettings={() => {
                 setIsOpen(false);
@@ -391,7 +495,6 @@ export const FloatingHeimi: React.FC<FloatingHeimiProps> = ({
             />
           </section>
 
-          {/* Desktop / Tablet Anchored Glassmorphism Panel */}
           <section
             aria-label="Heimi KI-Assistent"
             style={desktopPanelStyle}
@@ -400,14 +503,14 @@ export const FloatingHeimi: React.FC<FloatingHeimiProps> = ({
             <HeimiChatPanel
               messages={messages}
               isThinking={isThinking}
+              loadingActionLabel={loadingActionLabel}
+              teacherId={teacherId}
               isExpandedWidth={isExpandedWidth}
               onToggleExpandedWidth={() => setIsExpandedWidth((v) => !v)}
               hasCustomPosition={hasCustomPosition}
               onResetPosition={handleResetPosition}
               onSendMessage={handleSendMessage}
-              onExecuteAction={(action) => {
-                onExecuteAction(action);
-              }}
+              onExecuteAction={(action) => handlePanelAction(action, false)}
               onClearChat={() => setMessages([])}
               onOpenGeminiSettings={() => {
                 setIsOpen(false);
@@ -432,7 +535,6 @@ export const FloatingHeimi: React.FC<FloatingHeimiProps> = ({
           isDragging ? 'cursor-grabbing' : 'transition-transform duration-150 ease-out'
         }`}
       >
-        {/* Friendly Speech Bubble on Hover or Initial Greeting */}
         {!isOpen && !isDragging && (isHovered || showIntroBubble) && (
           <div
             className={`pointer-events-none absolute top-2 ${
@@ -461,7 +563,6 @@ export const FloatingHeimi: React.FC<FloatingHeimiProps> = ({
             isDragging ? 'cursor-grabbing' : 'cursor-grab'
           }`}
         >
-          {/* Ambient radial aura behind Heimi */}
           <div
             className={`absolute inset-1 rounded-full blur-xl transition-opacity duration-300 pointer-events-none ${
               isThinking || isDragging
@@ -470,7 +571,6 @@ export const FloatingHeimi: React.FC<FloatingHeimiProps> = ({
             }`}
           />
 
-          {/* Orbiting Mini-Icon when thinking or hovered */}
           {(isThinking || (isHovered && !isOpen)) && (
             <span className="heimi-orbit-1 absolute -top-1 right-0 z-20 w-5 h-5 rounded-full bg-white shadow-md border border-cyan-200 text-hbs-blue flex items-center justify-center pointer-events-none">
               {isThinking ? (
@@ -481,7 +581,6 @@ export const FloatingHeimi: React.FC<FloatingHeimiProps> = ({
             </span>
           )}
 
-          {/* Heimi 3D Mascot Image with float & flight tilt */}
           <div
             style={{
               transform: isDragging
@@ -506,7 +605,6 @@ export const FloatingHeimi: React.FC<FloatingHeimiProps> = ({
             />
           </div>
 
-          {/* Glowing Cyan & Amber Hover Rings + Breathing Shadow */}
           <div className="relative z-10 flex flex-col items-center -mt-2 pointer-events-none">
             <div
               className={`heimi-ring-cyan rounded-full border-2 border-cyan-400/85 shadow-[0_0_12px_rgba(34,211,238,0.85)] transition-all ${
@@ -521,7 +619,6 @@ export const FloatingHeimi: React.FC<FloatingHeimiProps> = ({
             <div className="heimi-shadow w-11 h-1.5 rounded-full bg-slate-900/35 blur-[2px] mt-1" />
           </div>
 
-          {/* Subtle Label Pill */}
           <span className="relative z-20 -mt-1 px-2 py-0.5 rounded-full bg-hbs-slate-dark/90 text-white text-[10px] font-extrabold tracking-wide shadow-sm border border-white/25 pointer-events-none">
             Heimi
           </span>

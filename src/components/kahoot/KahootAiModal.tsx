@@ -87,7 +87,13 @@ export const KahootAiModal: React.FC<KahootAiModalProps> = ({
   useEffect(() => {
     if (initialTopic) setTopic(initialTopic);
     if (initialContextText) setContextText(initialContextText);
-  }, [initialTopic, initialContextText, isOpen]);
+    if (defaultSubject && SUBJECTS.includes(defaultSubject)) {
+      setSubject(defaultSubject);
+    }
+    if (defaultGrade && GRADES.includes(defaultGrade)) {
+      setGrade(defaultGrade);
+    }
+  }, [initialTopic, initialContextText, defaultSubject, defaultGrade, isOpen]);
 
   useEffect(() => {
     if (isFilePickerOpen) {

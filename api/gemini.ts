@@ -17,10 +17,78 @@ const CANDIDATE_FLASH_MODELS = [
 const REQUEST_TIMEOUT_MS = 45000;
 const MAX_CHAT_MESSAGES = 20;
 const MAX_MESSAGE_CHARS = 12000;
+const MAX_ATTACHMENTS = 3;
+const MAX_TOTAL_ATTACHMENT_BASE64_CHARS = 4_200_000;
+
+const ALLOWED_ATTACHMENT_MIMES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'application/pdf',
+]);
 
 interface SanitizedChatMessage {
   role: 'user' | 'model';
   text: string;
+}
+
+interface SanitizedAttachment {
+  mimeType: string;
+  data: string;
+}
+
+function sanitizeAttachments(rawAttachments: unknown): {
+  attachments: SanitizedAttachment[];
+  error?: string;
+} {
+  if (rawAttachments === undefined || rawAttachments === null) {
+    return { attachments: [] };
+  }
+  if (!Array.isArray(rawAttachments)) {
+    return { attachments: [], error: 'Ungültiges Format für Dateianhänge.' };
+  }
+  if (rawAttachments.length > MAX_ATTACHMENTS) {
+    return {
+      attachments: [],
+      error: `Maximal ${MAX_ATTACHMENTS} Dateianhänge pro Nachricht zulässig.`,
+    };
+  }
+
+  const cleaned: SanitizedAttachment[] = [];
+  let totalChars = 0;
+
+  for (const item of rawAttachments) {
+    if (!item || typeof item !== 'object') continue;
+    const rawMime =
+      typeof (item as any).mimeType === 'string'
+        ? (item as any).mimeType.split(';')[0].trim().toLowerCase()
+        : '';
+    if (!ALLOWED_ATTACHMENT_MIMES.has(rawMime)) {
+      return {
+        attachments: [],
+        error: `Nicht unterstütztes Anhang-Format: ${rawMime || 'unbekannt'}. Erlaubt: JPEG, PNG, WebP, PDF.`,
+      };
+    }
+
+    let rawData = typeof (item as any).data === 'string' ? (item as any).data.trim() : '';
+    const dataPrefixMatch = rawData.match(/^data:[^;]+;base64,(.+)$/i);
+    if (dataPrefixMatch) {
+      rawData = dataPrefixMatch[1].trim();
+    }
+    if (!rawData) continue;
+
+    totalChars += rawData.length;
+    if (totalChars > MAX_TOTAL_ATTACHMENT_BASE64_CHARS) {
+      return {
+        attachments: [],
+        error: 'Die Dateianhänge sind zusammen zu groß (max. ca. 3 MB pro Anfrage).',
+      };
+    }
+
+    cleaned.push({ mimeType: rawMime, data: rawData });
+  }
+
+  return { attachments: cleaned };
 }
 
 function sanitizeChatMessages(rawMessages: unknown): SanitizedChatMessage[] {
@@ -121,6 +189,7 @@ export default async function handler(req: any, res: any) {
       systemPrompt,
       userPrompt,
       messages,
+      attachments,
       model,
       temperature = 0.3,
       responseMimeType,
@@ -128,6 +197,12 @@ export default async function handler(req: any, res: any) {
     } = body;
 
     const sanitizedMessages = sanitizeChatMessages(messages);
+    const { attachments: sanitizedAttachments, error: attachmentError } =
+      sanitizeAttachments(attachments);
+
+    if (attachmentError) {
+      return res.status(400).json({ error: attachmentError });
+    }
 
     const clientKey =
       typeof body.apiKey === 'string' && body.apiKey.trim() && body.apiKey.trim() !== 'serverless-proxy'
@@ -143,8 +218,13 @@ export default async function handler(req: any, res: any) {
       });
     }
 
-    if (sanitizedMessages.length === 0 && !userPrompt && !systemPrompt) {
-      return res.status(400).json({ error: 'userPrompt, messages oder systemPrompt erforderlich.' });
+    if (
+      sanitizedMessages.length === 0 &&
+      sanitizedAttachments.length === 0 &&
+      !userPrompt &&
+      !systemPrompt
+    ) {
+      return res.status(400).json({ error: 'userPrompt, messages, attachments oder systemPrompt erforderlich.' });
     }
 
     const candidateModels: string[] = [];
@@ -158,6 +238,12 @@ export default async function handler(req: any, res: any) {
     }
 
     const fullPrompt = systemPrompt ? `${systemPrompt}\n\n${userPrompt || ''}`.trim() : String(userPrompt || '');
+    const inlineParts = sanitizedAttachments.map((att) => ({
+      inlineData: {
+        mimeType: att.mimeType,
+        data: att.data,
+      },
+    }));
     let lastErrorMessage = '';
 
     for (const currentModel of candidateModels) {
@@ -174,19 +260,44 @@ export default async function handler(req: any, res: any) {
           generationConfig.responseMimeType = 'application/json';
         }
 
-        const requestBody: Record<string, any> =
-          sanitizedMessages.length > 0
-            ? {
-                contents: sanitizedMessages.map((m) => ({
-                  role: m.role,
-                  parts: [{ text: m.text }],
-                })),
-                generationConfig,
+        let contents: Array<{ role: string; parts: any[] }>;
+        if (sanitizedMessages.length > 0) {
+          contents = sanitizedMessages.map((m) => ({
+            role: m.role,
+            parts: [{ text: m.text }],
+          }));
+          if (inlineParts.length > 0) {
+            let lastUserIdx = -1;
+            for (let i = contents.length - 1; i >= 0; i--) {
+              if (contents[i].role === 'user') {
+                lastUserIdx = i;
+                break;
               }
-            : {
-                contents: [{ role: 'user', parts: [{ text: fullPrompt }] }],
-                generationConfig,
-              };
+            }
+            if (lastUserIdx !== -1) {
+              contents[lastUserIdx].parts = [...contents[lastUserIdx].parts, ...inlineParts];
+            } else {
+              contents.push({
+                role: 'user',
+                parts: [{ text: 'Bitte analysiere diesen Dateianhang.' }, ...inlineParts],
+              });
+            }
+          }
+        } else {
+          const singleParts: any[] = [];
+          if (fullPrompt) {
+            singleParts.push({ text: fullPrompt });
+          } else {
+            singleParts.push({ text: 'Bitte analysiere diesen Dateianhang.' });
+          }
+          singleParts.push(...inlineParts);
+          contents = [{ role: 'user', parts: singleParts }];
+        }
+
+        const requestBody: Record<string, any> = {
+          contents,
+          generationConfig,
+        };
 
         if (sanitizedMessages.length > 0 && typeof systemPrompt === 'string' && systemPrompt.trim()) {
           requestBody.systemInstruction = {

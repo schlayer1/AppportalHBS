@@ -2,6 +2,17 @@ import { S3Client, PutObjectCommand, GetObjectCommand, ListObjectsV2Command } fr
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
 const MAX_FILE_SIZE_BYTES = 30 * 1024 * 1024; // 30 MB pro Einzeldatei
+const MAX_AI_READ_BYTES = 3 * 1024 * 1024; // 3 MB Grenze für sichere KI-Auswertung über Serverless
+const MAX_AI_READ_TEXT_CHARS = 20000;
+
+const READABLE_TEXT_EXTENSIONS = new Set(['txt', 'md', 'csv']);
+const READABLE_BINARY_MIME: Record<string, string> = {
+  pdf: 'application/pdf',
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+};
 
 const ALLOWED_EXTENSIONS = new Set([
   'pdf',
@@ -243,8 +254,85 @@ export default async function handler(req: any, res: any) {
         downloadUrl,
         expiresInSeconds: 3600,
       });
+    } else if (action === 'read') {
+      const ext = sanitizedKey.split('.').pop()?.toLowerCase() || '';
+      const isText = READABLE_TEXT_EXTENSIONS.has(ext);
+      const binaryMime = READABLE_BINARY_MIME[ext];
+
+      if (!isText && !binaryMime) {
+        return res.status(400).json({
+          error:
+            'Dieses Dateiformat kann Heimi derzeit noch nicht direkt auslesen (unterstützt: PDF, PNG, JPG, WebP, TXT, MD, CSV).',
+        });
+      }
+
+      const command = new GetObjectCommand({
+        Bucket: bucketName,
+        Key: sanitizedKey,
+      });
+      const objectRes = await s3.send(command);
+
+      if (typeof objectRes.ContentLength === 'number' && objectRes.ContentLength > MAX_AI_READ_BYTES) {
+        return res.status(413).json({
+          error:
+            'Die Datei ist größer als 3 MB und überschreitet das Limit für die direkte KI-Auswertung.',
+        });
+      }
+
+      const bodyStream: any = objectRes.Body;
+      let bytes: Uint8Array;
+      if (bodyStream && typeof bodyStream.transformToByteArray === 'function') {
+        bytes = await bodyStream.transformToByteArray();
+      } else if (bodyStream && Symbol.asyncIterator in bodyStream) {
+        const chunks: Buffer[] = [];
+        let total = 0;
+        for await (const chunk of bodyStream) {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          total += buf.length;
+          if (total > MAX_AI_READ_BYTES) {
+            return res.status(413).json({
+              error:
+                'Die Datei ist größer als 3 MB und überschreitet das Limit für die direkte KI-Auswertung.',
+            });
+          }
+          chunks.push(buf);
+        }
+        bytes = Buffer.concat(chunks);
+      } else {
+        return res.status(500).json({ error: 'Dateiinhalt konnte nicht aus R2 gelesen werden.' });
+      }
+
+      if (bytes.byteLength > MAX_AI_READ_BYTES) {
+        return res.status(413).json({
+          error:
+            'Die Datei ist größer als 3 MB und überschreitet das Limit für die direkte KI-Auswertung.',
+        });
+      }
+
+      if (isText) {
+        const decoded = Buffer.from(bytes).toString('utf-8').slice(0, MAX_AI_READ_TEXT_CHARS);
+        return res.status(200).json({
+          success: true,
+          action: 'read',
+          kind: 'text',
+          key: sanitizedKey,
+          mimeType: objectRes.ContentType || 'text/plain',
+          fileSize: bytes.byteLength,
+          text: decoded,
+        });
+      }
+
+      return res.status(200).json({
+        success: true,
+        action: 'read',
+        kind: 'binary',
+        key: sanitizedKey,
+        mimeType: binaryMime,
+        fileSize: bytes.byteLength,
+        base64: Buffer.from(bytes).toString('base64'),
+      });
     } else {
-      return res.status(400).json({ error: 'Unbekannte Aktion. Erlaubt: upload, download.' });
+      return res.status(400).json({ error: 'Unbekannte Aktion. Erlaubt: upload, download, list, read.' });
     }
   } catch (err: any) {
     console.error('Fehler bei R2 Presigned URL:', err);

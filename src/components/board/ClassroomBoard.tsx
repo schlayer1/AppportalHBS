@@ -416,7 +416,12 @@ export const ClassroomBoard: React.FC<ClassroomBoardProps> = ({ onExit, isGuest,
               widgetContent = <QrCodeWidget />;
             } else if (widget.type === 'image') {
               widgetIcon = <ImageIcon className="w-4 h-4 text-emerald-600" />;
-              widgetContent = <ImageWidget />;
+              widgetContent = (
+                <ImageWidget
+                  data={widget.data}
+                  onUpdateData={(d) => updateWidgetData(widget.id, d)}
+                />
+              );
             } else if (widget.type === 'stickers') {
               widgetIcon = <Award className="w-4 h-4 text-amber-500" />;
               widgetContent = <StickersWidget />;
@@ -447,7 +452,12 @@ export const ClassroomBoard: React.FC<ClassroomBoardProps> = ({ onExit, isGuest,
               widgetContent = <EmbedWidget />;
             } else if (widget.type === 'pdf') {
               widgetIcon = <FileText className="w-4 h-4 text-red-600" />;
-              widgetContent = <PdfViewerWidget />;
+              widgetContent = (
+                <PdfViewerWidget
+                  data={widget.data}
+                  onUpdateData={(d) => updateWidgetData(widget.id, d)}
+                />
+              );
             } else if (widget.type === 'hyperlink') {
               widgetIcon = <LinkIcon className="w-4 h-4 text-hbs-blue" />;
               widgetContent = <HyperlinkWidget />;

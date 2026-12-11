@@ -1,12 +1,30 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Image as ImageIcon, Upload, Check } from 'lucide-react';
 
-export const ImageWidget: React.FC = () => {
-  const [imageUrl, setImageUrl] = useState<string>(
-    'https://images.unsplash.com/photo-1451187580459-43490279c0fa?auto=format&fit=crop&w=800&q=80'
-  );
+interface ImageWidgetProps {
+  data?: Record<string, any>;
+  onUpdateData?: (data: Record<string, any>) => void;
+}
+
+const DEFAULT_IMAGE_URL =
+  'https://images.unsplash.com/photo-1451187580459-43490279c0fa?auto=format&fit=crop&w=800&q=80';
+
+export const ImageWidget: React.FC<ImageWidgetProps> = ({ data, onUpdateData }) => {
+  const [imageUrl, setImageUrl] = useState<string>(data?.imageUrl || DEFAULT_IMAGE_URL);
   const [isEditing, setIsEditing] = useState(false);
   const [tempUrl, setTempUrl] = useState('');
+
+  useEffect(() => {
+    if (typeof data?.imageUrl === 'string' && data.imageUrl.trim()) {
+      setImageUrl(data.imageUrl);
+    }
+  }, [data?.imageUrl]);
+
+  const applyNewImage = (nextUrl: string) => {
+    setImageUrl(nextUrl);
+    onUpdateData?.({ ...data, imageUrl: nextUrl });
+    setIsEditing(false);
+  };
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -14,8 +32,7 @@ export const ImageWidget: React.FC = () => {
       const reader = new FileReader();
       reader.onload = (event) => {
         if (event.target?.result) {
-          setImageUrl(event.target.result as string);
-          setIsEditing(false);
+          applyNewImage(event.target.result as string);
         }
       };
       reader.readAsDataURL(file);
@@ -24,8 +41,7 @@ export const ImageWidget: React.FC = () => {
 
   const handleApplyUrl = () => {
     if (tempUrl.trim()) {
-      setImageUrl(tempUrl.trim());
-      setIsEditing(false);
+      applyNewImage(tempUrl.trim());
     }
   };
 

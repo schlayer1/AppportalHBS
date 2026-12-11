@@ -20,12 +20,26 @@ interface AnnotationStroke {
   isHighlighter?: boolean;
 }
 
-export const PdfViewerWidget: React.FC = () => {
-  const [pdfDataUrl, setPdfDataUrl] = useState<string | null>(null);
-  const [fileName, setFileName] = useState<string>('Arbeitsblatt.pdf');
+interface PdfViewerWidgetProps {
+  data?: Record<string, any>;
+  onUpdateData?: (data: Record<string, any>) => void;
+}
+
+export const PdfViewerWidget: React.FC<PdfViewerWidgetProps> = ({ data, onUpdateData }) => {
+  const [pdfDataUrl, setPdfDataUrl] = useState<string | null>(data?.pdfUrl || null);
+  const [fileName, setFileName] = useState<string>(data?.fileName || 'Arbeitsblatt.pdf');
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [totalPages, setTotalPages] = useState<number>(3);
   const [zoom, setZoom] = useState<number>(100);
+
+  useEffect(() => {
+    if (typeof data?.pdfUrl === 'string' && data.pdfUrl.trim()) {
+      setPdfDataUrl(data.pdfUrl);
+    }
+    if (typeof data?.fileName === 'string' && data.fileName.trim()) {
+      setFileName(data.fileName);
+    }
+  }, [data?.pdfUrl, data?.fileName]);
 
   // Annotation vs Browse Mode
   // 'browse': Direct interaction with PDF (flipping, scrolling, zooming)
@@ -146,6 +160,7 @@ export const PdfViewerWidget: React.FC = () => {
 
       const url = URL.createObjectURL(file);
       setPdfDataUrl(url);
+      onUpdateData?.({ ...data, pdfUrl: url, fileName: file.name });
       setCurrentPage(1);
       setPageStrokes({});
       strokesRef.current = [];

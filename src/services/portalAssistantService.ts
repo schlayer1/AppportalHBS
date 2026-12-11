@@ -1,12 +1,15 @@
 import { ExternalLink, PORTAL_CONFIG, SchoolApp } from '../config/apps';
 import {
   AssistantAction,
+  AssistantAttachment,
   AssistantCategoryFilter,
+  AssistantHtmlGoal,
   AssistantMessage,
   AssistantModalTarget,
   AssistantViewTarget,
+  StorageSearchHit,
 } from '../types/assistantTypes';
-import { GeminiChatMessage, geminiService } from './geminiService';
+import { GeminiChatMessage, GeminiInlineAttachment, geminiService } from './geminiService';
 
 const VALID_VIEW_TARGETS: ReadonlySet<AssistantViewTarget> = new Set([
   'tafel',
@@ -39,6 +42,14 @@ const VALID_CATEGORIES: ReadonlySet<AssistantCategoryFilter> = new Set([
   'portale',
 ]);
 
+const VALID_HTML_GOALS: ReadonlySet<AssistantHtmlGoal> = new Set([
+  'einstieg',
+  'erarbeitung',
+  'uebung',
+  'sicherung',
+  'orga',
+]);
+
 export interface PortalAssistantContext {
   isAdmin?: boolean;
   viewMode: string;
@@ -47,6 +58,12 @@ export interface PortalAssistantContext {
   favoriteIds: string[];
   apps: SchoolApp[];
   externalLinks: ExternalLink[];
+  storageHits?: StorageSearchHit[];
+  attachedFilesMeta?: Array<{
+    name: string;
+    kind: 'image' | 'pdf' | 'text';
+    sourceStorageFileId?: string;
+  }>;
 }
 
 export interface AssistantResponsePayload {
@@ -106,12 +123,52 @@ function formatAppCatalogForPrompt(apps: SchoolApp[], externalLinks: ExternalLin
   ].join('\n');
 }
 
+function formatStorageHitsForPrompt(hits?: StorageSearchHit[]): string {
+  if (!hits || hits.length === 0) return '';
+  const lines = hits.map((h) => {
+    const meta = [
+      `id="${h.id}"`,
+      `Name="${h.name}"`,
+      `Bereich="${h.scope}"`,
+      `Ordner="${h.folderPath}"`,
+      `Typ=.${h.extension}`,
+      h.subject ? `Fach="${h.subject}"` : '',
+      h.grade ? `Klasse="${h.grade}"` : '',
+      h.tags?.length ? `Tags=[${h.tags.join(', ')}]` : '',
+      h.description ? `Beschreibung="${h.description.slice(0, 120)}"` : '',
+      `kiLesbar=${h.readableByAi ? 'ja' : 'nein'}`,
+    ]
+      .filter(Boolean)
+      .join(' | ');
+    return `- ${meta}`;
+  });
+  return [
+    'GEFUNDENE DATEIEN IN DER CLOUDFLARE-R2-DATEIABLAGE (nur sichtbare Dateien dieser Lehrkraft / Kollegiums-Austausch):',
+    ...lines,
+  ].join('\n');
+}
+
+function formatAttachedMetaForPrompt(
+  attached?: Array<{ name: string; kind: 'image' | 'pdf' | 'text'; sourceStorageFileId?: string }>
+): string {
+  if (!attached || attached.length === 0) return '';
+  const list = attached
+    .map(
+      (a) =>
+        `- "${a.name}" (${a.kind}${a.sourceStorageFileId ? `, storageFileId="${a.sourceStorageFileId}"` : ', lokaler Upload'})`
+    )
+    .join('\n');
+  return `IN DIESER NACHRICHT ANGEHÄNGTE DATEIEN/FOTOS (direkt auswertbar!):\n${list}`;
+}
+
 export function buildPortalSystemPrompt(context: PortalAssistantContext): string {
   const roleLine = context.isAdmin
     ? 'Rolle der angemeldeten Person: Lehrkraft (mit Admin-Rechten).'
     : 'Rolle der angemeldeten Person: Lehrkraft im Kollegium.';
 
   const stateLine = `Aktueller Portal-Zustand: Ansicht="${context.viewMode}", Kategorie="${context.selectedCategory}", Suchbegriff="${context.searchQuery || '(leer)'}", Favoriten-IDs=[${context.favoriteIds.join(', ') || 'keine'}].`;
+  const storageSection = formatStorageHitsForPrompt(context.storageHits);
+  const attachedSection = formatAttachedMetaForPrompt(context.attachedFilesMeta);
 
   return `Du bist **Heimi**, der freundliche, schwebende KI-Assistent des "${PORTAL_CONFIG.portalTitle}" der ${PORTAL_CONFIG.schoolName} in ${PORTAL_CONFIG.schoolLocation}.
 
@@ -120,16 +177,22 @@ DEINE ROLLE & ANSPRACHE:
 - **Verwende niemals Namen** (weder Vor- noch Nachnamen, da keine Vornamen hinterlegt sind – also auch nichts aus Kürzeln ableiten). Begrüße und antworte einfach direkt per „Du“ (z. B. „Hey!“, „Klar, gerne!“).
 - Du stehst mit **Rat und Tat** zur Seite:
   1. **Portal-Lotse & App-Berater**: Empfiehl zielgenau passende Apps, interne Werkzeuge und Handbuch-Tipps aus dem Portal.
-  2. **Direkte Tat**: Wenn ein konkretes Tool, ein Filter, ein QR-Code, ein Modal oder ein KI-Quiz zum Wunsch passt, liefere sofort passende klickbare Aktionen im \`actions\`-Feld mit!
-  3. **Unterrichts- & Planungshelfer**: Hilf bei Stundeneinstiegen, Differenzierung, Aufgabenideen, kurzen Eltern-/Schülertexten oder fertigen KI-Prompts (gerne als kopierbarer Codeblock in Markdown) für Regelschul-Klassen 5–10 (Thüringen).
-- Datenschutz-Regel: Fordere niemals personenbezogene Schülerdaten oder Klarnamen ein. Falls danach gefragt wird oder welche erwähnt werden, erinnere kurz und freundlich an Anonymisierung.
-- Halte Antworten praxisnah, kompakt und gut lesbar (kurze Absätze oder Bulletpoints statt endloser Textwände).
-- Erfinde NIEMALS App-IDs, URLs oder Funktionen, die nicht unten im Katalog stehen.
+  2. **Direkte Tat**: Liefere passende klickbare Aktionen im \`actions\`-Feld mit – für Apps, Filter, QR-Codes, **HBS Kahoot!**, **Digitale Tafel** und **HTML-Werkstatt**!
+  3. **Dateiablage-Lotse & Material-Auswerter**:
+     - Wenn unten unter „GEFUNDENE DATEIEN IN DER CLOUDFLARE-R2-DATEIABLAGE“ passende Treffer stehen: Erwähne sie konkret (mit Ordner & Bereich), behaupte aber NIEMALS, ihren Inhalt schon zu kennen, solange sie nicht angehängt sind! Biete stattdessen pro passendem Treffer mit \`kiLesbar=ja\` einen \`attach_storage_file\`-Button an (z. B. mit \`followUpPrompt\`, der zum Wunsch des Nutzers passt). Bei Bild- oder PDF-Treffern kannst du zusätzlich einen \`send_to_board\`-Button (\`widgetType: "image"\` oder \`"pdf"\` mit \`storageFileId\`) anbieten.
+     - Wenn unten „ANGEHÄNGTE DATEIEN/FOTOS“ stehen: Werte den Inhalt des Fotos, PDFs oder Textes präzise aus!
+       • Für **Kahoot**: Extrahiere die wichtigsten Fakten, Begriffe, Daten und Zusammenhänge direkt in \`prefill_kahoot\` (\`topic\`, detailliertes \`contextText\`, passendes \`subject\` und \`grade\`).
+       • Für die **Digitale Tafel**: Biete bei Aufgaben, Tafelanschrieben oder Checklisten \`send_to_board\` (\`widgetType: "text"\` oder \`"checklist"\`) an; bei hochgeladenen Fotos (\`kind: "image"\`) kannst du zusätzlich \`send_to_board\` mit \`widgetType: "image"\` und \`useAttachedImage: true\` (bzw. bei Ablage-Dateien \`storageFileId\`) anbieten!
+       • Für die **HTML-Werkstatt**: Wenn eine interaktive Übung / Klappkarte / Zuordnung / Mini-Quiz gewünscht wird, liefere einen vollständigen, eigenständigen HTML+CSS+optional-Vanilla-JS-Baustein für den \`<body>\`-Bereich in \`prefill_html_werkstatt.htmlCode\` (ohne externe CDN-Links, funktioniert komplett offline, sauber im HBS-Stil) plus \`subject\`, \`topic\`, \`grade\`, \`goal\`.
+  4. **Unterrichts- & Planungshelfer**: Hilf bei Stundeneinstiegen, Differenzierung, Aufgabenideen oder fertigen Prompts für Regelschul-Klassen 5–10 (Thüringen).
+- Datenschutz-Regel: Fordere niemals personenbezogene Schülerdaten oder Klarnamen ein. Falls welche in Dokumenten oder Fragen auftauchen, weise kurz auf Anonymisierung hin.
+- Halte Antworten praxisnah, kompakt und gut lesbar.
+- Erfinde NIEMALS App-IDs, Datei-IDs, URLs oder Funktionen, die nicht unten im Kontext stehen.
 
 ${roleLine}
 ${stateLine}
 
-${INTEGRATED_TOOLS_SUMMARY}
+${storageSection ? `${storageSection}\n\n` : ''}${attachedSection ? `${attachedSection}\n\n` : ''}${INTEGRATED_TOOLS_SUMMARY}
 
 ${formatAppCatalogForPrompt(context.apps, context.externalLinks)}
 
@@ -138,10 +201,13 @@ Antworte ausschließlich als valides JSON-Objekt mit genau dieser Struktur:
 {
   "reply": "Deine hilfreiche Antwort auf Deutsch in sauberem Markdown (duzt die Lehrkraft, klar gegliedert).",
   "actions": [
-    // Optional: 0 bis maximal 4 direkt ausführbare Aktionen, nur wenn sinnvoll!
+    // Optional: 0 bis maximal 5 direkt ausführbare Aktionen, nur wenn sinnvoll!
     // Erlaubte Aktionstypen:
     // { "type": "open_view", "target": "tafel|menti|kahoot|oncoo|gruppen|sitzplan|fokus-video|ablage|html-werkstatt", "label": "Kurzer Button-Text" }
-    // { "type": "prefill_kahoot", "topic": "Konkretes Quiz-Thema", "contextText": "Optionale Stichpunkte/Klassenstufe für den KI-Generator", "label": "Quiz in HBS Kahoot! vorbereiten" }
+    // { "type": "prefill_kahoot", "topic": "Konkretes Quiz-Thema", "contextText": "Extrahierte Fakten/Stichpunkte aus Datei oder Gespräch", "subject": "z.B. Geschichte", "grade": "z.B. Klasse 6", "label": "In HBS Kahoot! vorbereiten" }
+    // { "type": "attach_storage_file", "fileId": "exakte-id-aus-gefundene-dateien", "followUpPrompt": "Lies diese Datei aus und bereite passende Fakten/Aktionen vor", "label": "Datei auslesen & nutzen" }
+    // { "type": "send_to_board", "widgetType": "text|checklist|image|pdf", "title": "Kurzer Widget-Titel", "noteText": "Text bei widgetType=text", "checklistItems": ["Punkt 1", "Punkt 2"], "storageFileId": "id-bei-ablage-bild-oder-pdf", "useAttachedImage": true, "label": "Auf Digitale Tafel legen" }
+    // { "type": "prefill_html_werkstatt", "htmlCode": "<div>...</div><script>...</script>", "subject": "Fach", "topic": "Thema", "grade": "Kl. 5/6|Kl. 7/8|Kl. 9/10", "goal": "einstieg|erarbeitung|uebung|sicherung|orga", "label": "In HTML-Werkstatt öffnen" }
     // { "type": "open_app", "appId": "exakte-id-aus-katalog", "label": "App öffnen" }
     // { "type": "open_qr", "appId": "exakte-id-aus-katalog", "label": "QR-Code für Schüler zeigen" }
     // { "type": "filter_portal", "searchQuery": "optionaler Suchbegriff", "category": "all|kollegium|unterricht|portale", "label": "Im Portal filtern" }
@@ -157,16 +223,19 @@ Antworte ausschließlich als valides JSON-Objekt mit genau dieser Struktur:
 export function validateAssistantActions(
   rawActions: unknown,
   apps: SchoolApp[],
-  externalLinks: ExternalLink[]
+  externalLinks: ExternalLink[],
+  storageHits: StorageSearchHit[] = [],
+  hasAttachedImage = false
 ): AssistantAction[] {
   if (!Array.isArray(rawActions)) return [];
 
   const validAppIds = new Set(apps.map((a) => a.id));
   const validExternalIds = new Set(externalLinks.map((l) => l.id));
+  const storageById = new Map(storageHits.map((h) => [h.id, h]));
   const validated: AssistantAction[] = [];
 
   for (const item of rawActions) {
-    if (validated.length >= 4) break;
+    if (validated.length >= 5) break;
     if (!item || typeof item !== 'object') continue;
 
     const raw = item as Record<string, unknown>;
@@ -186,13 +255,121 @@ export function validateAssistantActions(
     } else if (type === 'prefill_kahoot') {
       const topic = typeof raw.topic === 'string' ? raw.topic.trim().slice(0, 160) : '';
       const contextText =
-        typeof raw.contextText === 'string' ? raw.contextText.trim().slice(0, 2000) : undefined;
+        typeof raw.contextText === 'string' ? raw.contextText.trim().slice(0, 8000) : undefined;
+      const subject =
+        typeof raw.subject === 'string' ? raw.subject.trim().slice(0, 60) : undefined;
+      const grade = typeof raw.grade === 'string' ? raw.grade.trim().slice(0, 40) : undefined;
       if (topic) {
         validated.push({
           type: 'prefill_kahoot',
           topic,
           contextText: contextText || undefined,
+          subject: subject || undefined,
+          grade: grade || undefined,
           label: label || `Kahoot „${topic.slice(0, 24)}“ starten`,
+        });
+      }
+    } else if (type === 'attach_storage_file') {
+      const fileId = typeof raw.fileId === 'string' ? raw.fileId.trim() : '';
+      const hit = storageById.get(fileId);
+      if (hit && hit.readableByAi) {
+        const followUpPrompt =
+          typeof raw.followUpPrompt === 'string'
+            ? raw.followUpPrompt.trim().slice(0, 500)
+            : undefined;
+        validated.push({
+          type: 'attach_storage_file',
+          fileId,
+          followUpPrompt: followUpPrompt || undefined,
+          label: label || `„${hit.name.slice(0, 26)}“ auslesen`,
+        });
+      }
+    } else if (type === 'send_to_board') {
+      const widgetType = raw.widgetType;
+      const title =
+        typeof raw.title === 'string' && raw.title.trim()
+          ? raw.title.trim().slice(0, 60)
+          : 'Tafel-Beitrag';
+
+      if (widgetType === 'text') {
+        const noteText =
+          typeof raw.noteText === 'string' ? raw.noteText.trim().slice(0, 4000) : '';
+        if (noteText) {
+          validated.push({
+            type: 'send_to_board',
+            widgetType: 'text',
+            title,
+            noteText,
+            label: label || 'Auf Digitale Tafel legen',
+          });
+        }
+      } else if (widgetType === 'checklist') {
+        const items = Array.isArray(raw.checklistItems)
+          ? raw.checklistItems
+              .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+              .map((x) => x.trim().slice(0, 200))
+              .slice(0, 20)
+          : [];
+        if (items.length > 0) {
+          validated.push({
+            type: 'send_to_board',
+            widgetType: 'checklist',
+            title,
+            checklistItems: items,
+            label: label || 'Als Checkliste auf Tafel legen',
+          });
+        }
+      } else if (widgetType === 'image') {
+        const storageFileId =
+          typeof raw.storageFileId === 'string' ? raw.storageFileId.trim() : '';
+        const storageHit = storageFileId ? storageById.get(storageFileId) : undefined;
+        const isStorageImage = Boolean(
+          storageHit && ['png', 'jpg', 'jpeg', 'webp'].includes(storageHit.extension)
+        );
+        const useAttachedImage = Boolean(raw.useAttachedImage && hasAttachedImage);
+        if (isStorageImage || useAttachedImage) {
+          validated.push({
+            type: 'send_to_board',
+            widgetType: 'image',
+            title,
+            storageFileId: isStorageImage ? storageFileId : undefined,
+            useAttachedImage: useAttachedImage || undefined,
+            label: label || 'Bild auf Digitale Tafel legen',
+          });
+        }
+      } else if (widgetType === 'pdf') {
+        const storageFileId =
+          typeof raw.storageFileId === 'string' ? raw.storageFileId.trim() : '';
+        const storageHit = storageFileId ? storageById.get(storageFileId) : undefined;
+        if (storageHit && storageHit.extension === 'pdf') {
+          validated.push({
+            type: 'send_to_board',
+            widgetType: 'pdf',
+            title,
+            storageFileId,
+            label: label || `PDF auf Tafel legen`,
+          });
+        }
+      }
+    } else if (type === 'prefill_html_werkstatt') {
+      const htmlCode =
+        typeof raw.htmlCode === 'string' ? raw.htmlCode.trim().slice(0, 25000) : undefined;
+      const subject =
+        typeof raw.subject === 'string' ? raw.subject.trim().slice(0, 60) : undefined;
+      const topic = typeof raw.topic === 'string' ? raw.topic.trim().slice(0, 160) : undefined;
+      const grade = typeof raw.grade === 'string' ? raw.grade.trim().slice(0, 60) : undefined;
+      const goal = VALID_HTML_GOALS.has(raw.goal as AssistantHtmlGoal)
+        ? (raw.goal as AssistantHtmlGoal)
+        : undefined;
+      if (htmlCode || topic || subject) {
+        validated.push({
+          type: 'prefill_html_werkstatt',
+          htmlCode: htmlCode || undefined,
+          subject: subject || undefined,
+          topic: topic || undefined,
+          grade: grade || undefined,
+          goal,
+          label: label || 'In HTML-Werkstatt öffnen',
         });
       }
     } else if (type === 'open_app') {
@@ -305,7 +482,9 @@ function extractFirstJsonObject(rawText: string): string | null {
 export function parseAssistantResponse(
   rawText: string,
   apps: SchoolApp[],
-  externalLinks: ExternalLink[]
+  externalLinks: ExternalLink[],
+  storageHits: StorageSearchHit[] = [],
+  hasAttachedImage = false
 ): Omit<AssistantResponsePayload, 'modelUsed'> {
   const cleaned = geminiService.cleanJsonOutput(rawText || '');
   const candidates = [cleaned];
@@ -321,7 +500,13 @@ export function parseAssistantResponse(
       if (parsed && typeof parsed.reply === 'string' && parsed.reply.trim()) {
         return {
           reply: parsed.reply.trim(),
-          actions: validateAssistantActions(parsed.actions, apps, externalLinks),
+          actions: validateAssistantActions(
+            parsed.actions,
+            apps,
+            externalLinks,
+            storageHits,
+            hasAttachedImage
+          ),
           followUps: validateFollowUps(parsed.followUps),
         };
       }
@@ -350,26 +535,65 @@ export function toGeminiChatHistory(messages: AssistantMessage[]): GeminiChatMes
 export async function askPortalAssistant(params: {
   history: AssistantMessage[];
   userText: string;
+  attachments?: AssistantAttachment[];
   context: PortalAssistantContext;
 }): Promise<AssistantResponsePayload> {
-  const systemInstruction = buildPortalSystemPrompt(params.context);
+  const attachments = params.attachments || [];
+  const attachedFilesMeta = attachments.map((a) => ({
+    name: a.name,
+    kind: a.kind,
+    sourceStorageFileId: a.sourceStorageFileId,
+  }));
+
+  const contextWithMeta: PortalAssistantContext = {
+    ...params.context,
+    attachedFilesMeta:
+      attachedFilesMeta.length > 0 ? attachedFilesMeta : params.context.attachedFilesMeta,
+  };
+
+  const systemInstruction = buildPortalSystemPrompt(contextWithMeta);
+
+  const textAttachmentsBlock = attachments
+    .filter((a) => a.kind === 'text' && a.textContent)
+    .map((a) => `[Angehängte Textdatei: ${a.name}]\n${a.textContent}`)
+    .join('\n\n');
+
+  const combinedUserText = [params.userText.trim(), textAttachmentsBlock]
+    .filter(Boolean)
+    .join('\n\n');
+
+  const inlineAttachments: GeminiInlineAttachment[] = attachments
+    .filter((a) => (a.kind === 'image' || a.kind === 'pdf') && a.base64)
+    .map((a) => ({
+      mimeType: a.mimeType,
+      data: a.base64!,
+    }));
+
   const messages: GeminiChatMessage[] = [
     ...toGeminiChatHistory(params.history),
-    { role: 'user', text: params.userText.trim() },
+    {
+      role: 'user',
+      text: combinedUserText || 'Bitte analysiere die angehängte Datei und schlage passende Aktionen vor.',
+    },
   ];
 
   const response = await geminiService.chatWithCascade({
     messages,
+    attachments: inlineAttachments.length > 0 ? inlineAttachments : undefined,
     systemInstruction,
-    temperature: 0.45,
+    temperature: 0.4,
     responseMimeType: 'application/json',
-    maxOutputTokens: 2048,
+    maxOutputTokens: 4096,
   });
+
+  const hasAttachedImage = attachments.some((a) => a.kind === 'image' && Boolean(a.previewDataUrl));
 
   const parsed = parseAssistantResponse(
     response.text,
     params.context.apps,
-    params.context.externalLinks
+    params.context.externalLinks,
+    params.context.storageHits || [],
+    hasAttachedImage
   );
 
   return {

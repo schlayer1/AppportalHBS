@@ -56,8 +56,16 @@ const RequestModal = lazy(() => import('./components/RequestModal').then(m => ({
 const FileStorageDashboard = lazy(() => import('./components/storage/FileStorageDashboard').then(m => ({ default: m.FileStorageDashboard })));
 const SitzplanDashboard = lazy(() => import('./components/sitzplan/SitzplanDashboard').then(m => ({ default: m.SitzplanDashboard })));
 const HtmlWerkstattPage = lazy(() => import('./components/htmlwerkstatt/HtmlWerkstattPage').then(m => ({ default: m.HtmlWerkstattPage })));
+import type { PreloadedHtmlWerkstattData } from './components/htmlwerkstatt/HtmlWerkstattPage';
 const FloatingHeimi = lazy(() => import('./components/assistant/FloatingHeimi').then(m => ({ default: m.FloatingHeimi })));
 import type { AssistantAction, AssistantMessage } from './types/assistantTypes';
+import {
+  sendImageWidgetToBoard,
+  sendPdfWidgetToBoard,
+  sendTextWidgetToBoard,
+} from './services/boardHandoffService';
+import { getVisibleStorageFileById } from './services/storageSearchService';
+import { getR2DownloadUrl } from './services/r2StorageService';
 import { EmptyState } from './components/ui/empty-state';
 import { CardTilt } from './components/ui/card-tilt';
 import { AuroraBackground } from './components/ui/aurora-background';
@@ -277,7 +285,16 @@ export default function App() {
   // Kahoot game state
   const [activeKahootGame, setActiveKahootGame] = useState<KahootGame | null>(null);
   const [kahootSubView, setKahootSubView] = useState<'dashboard' | 'editor' | 'presenter'>('dashboard');
-  const [preloadedKahootMaterial, setPreloadedKahootMaterial] = useState<{ topic?: string; contextText?: string } | null>(null);
+  const [preloadedKahootMaterial, setPreloadedKahootMaterial] = useState<{
+    topic?: string;
+    contextText?: string;
+    subject?: string;
+    grade?: string;
+  } | null>(null);
+
+  // HTML-Werkstatt preloaded code / finder data from Heimi
+  const [preloadedHtmlWerkstatt, setPreloadedHtmlWerkstatt] =
+    useState<PreloadedHtmlWerkstattData | null>(null);
 
   // Oncoo session state
   const [activeOncooPresentationSession, setActiveOncooPresentationSession] = useState<OncooSession | null>(null);
@@ -507,7 +524,7 @@ export default function App() {
   }, [combinedApps, favorites]);
 
   // Execute validated 1-click actions suggested by Heimi
-  const handleAssistantAction = useCallback((action: AssistantAction) => {
+  const handleAssistantAction = useCallback(async (action: AssistantAction) => {
     const launchTelemetry = {
       userId: currentUser?.id || (isGuest ? 'guest' : 'unbekannt'),
       userName: currentUser ? formatTeacherName(currentUser) : isGuest ? 'Tafel-Gast' : 'Unbekannt',
@@ -522,9 +539,72 @@ export default function App() {
         setPreloadedKahootMaterial({
           topic: action.topic,
           contextText: action.contextText,
+          subject: action.subject,
+          grade: action.grade,
         });
         setKahootSubView('dashboard');
         applyViewModeChange('kahoot');
+        break;
+      }
+      case 'send_to_board': {
+        if (action.widgetType === 'text' || action.widgetType === 'checklist') {
+          sendTextWidgetToBoard({
+            title: action.title,
+            noteText: action.noteText,
+            mode: action.widgetType === 'checklist' ? 'checklist' : 'text',
+            checklistItems: action.checklistItems,
+          });
+          applyViewModeChange('tafel');
+        } else if (action.widgetType === 'image') {
+          if (action.resolvedImageUrl) {
+            sendImageWidgetToBoard({
+              title: action.title,
+              imageUrl: action.resolvedImageUrl,
+            });
+            applyViewModeChange('tafel');
+          } else if (action.storageFileId) {
+            const storageFile = await getVisibleStorageFileById(
+              action.storageFileId,
+              currentUser?.id
+            );
+            if (storageFile) {
+              const signedUrl = await getR2DownloadUrl(storageFile.r2Key);
+              sendImageWidgetToBoard({
+                title: action.title || storageFile.name,
+                imageUrl: signedUrl,
+              });
+              applyViewModeChange('tafel');
+            }
+          }
+        } else if (action.widgetType === 'pdf' && action.storageFileId) {
+          const storageFile = await getVisibleStorageFileById(
+            action.storageFileId,
+            currentUser?.id
+          );
+          if (storageFile) {
+            const signedUrl = await getR2DownloadUrl(storageFile.r2Key);
+            sendPdfWidgetToBoard({
+              title: action.title || storageFile.name,
+              pdfUrl: signedUrl,
+              fileName: storageFile.name,
+            });
+            applyViewModeChange('tafel');
+          }
+        }
+        break;
+      }
+      case 'prefill_html_werkstatt': {
+        setPreloadedHtmlWerkstatt({
+          htmlCode: action.htmlCode,
+          subject: action.subject,
+          topic: action.topic,
+          grade: action.grade,
+          goal: action.goal,
+          sourceLabel: action.topic
+            ? `Von Heimi vorbereitet (${action.topic}) – direkt testen, anpassen oder als .html herunterladen.`
+            : undefined,
+        });
+        handleViewModeChange('html-werkstatt');
         break;
       }
       case 'open_app': {
@@ -1019,6 +1099,8 @@ export default function App() {
           <HtmlWerkstattPage
             onBackToPortal={handleExitToPortal}
             onOpenStorage={() => applyViewModeChange('ablage')}
+            preloadedData={preloadedHtmlWerkstatt}
+            onConsumePreloaded={() => setPreloadedHtmlWerkstatt(null)}
           />
         </Suspense>
       </ErrorBoundary>
@@ -1039,7 +1121,20 @@ export default function App() {
               setKahootSubView('dashboard');
               applyViewModeChange('kahoot');
             }}
-            onOpenInBoard={() => {
+            onOpenInBoard={(file, signedUrl) => {
+              const ext = file.fileExtension.toLowerCase();
+              if (ext === 'pdf') {
+                sendPdfWidgetToBoard({
+                  title: file.name,
+                  pdfUrl: signedUrl,
+                  fileName: file.name,
+                });
+              } else if (['png', 'jpg', 'jpeg', 'webp'].includes(ext)) {
+                sendImageWidgetToBoard({
+                  title: file.name,
+                  imageUrl: signedUrl,
+                });
+              }
               applyViewModeChange('tafel');
             }}
           />
@@ -1487,6 +1582,7 @@ export default function App() {
           <FloatingHeimi
             messages={assistantMessages}
             setMessages={setAssistantMessages}
+            teacherId={currentUser?.id}
             isAdmin={isAdmin}
             viewMode={viewMode}
             selectedCategory={selectedCategory}

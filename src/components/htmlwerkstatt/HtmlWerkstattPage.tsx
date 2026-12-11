@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -58,9 +58,20 @@ import {
   DemoZuordnen,
 } from './HtmlWerkstattDemos';
 
+export interface PreloadedHtmlWerkstattData {
+  htmlCode?: string;
+  subject?: string;
+  topic?: string;
+  grade?: string;
+  goal?: GoalId;
+  sourceLabel?: string;
+}
+
 interface HtmlWerkstattPageProps {
   onBackToPortal: () => void;
   onOpenStorage?: () => void;
+  preloadedData?: PreloadedHtmlWerkstattData | null;
+  onConsumePreloaded?: () => void;
 }
 
 interface DemoCardConfig {
@@ -303,7 +314,12 @@ function CopyPromptButton({ text, primary = false }: { text: string; primary?: b
 export const HtmlWerkstattPage: React.FC<HtmlWerkstattPageProps> = ({
   onBackToPortal,
   onOpenStorage,
+  preloadedData,
+  onConsumePreloaded,
 }) => {
+  const liveEditorCardRef = useRef<HTMLDivElement | null>(null);
+  const [heimiPreloadBanner, setHeimiPreloadBanner] = useState<string | null>(null);
+
   // Progress tracking
   const [triedIds, setTriedIds] = useState<DemoId[]>(() => {
     try {
@@ -384,6 +400,46 @@ ${editorCode}
   const [topicTouched, setTopicTouched] = useState<boolean>(false);
   const [finderGrade, setFinderGrade] = useState<string>(REGELSCHULE_GRADE_GROUPS[1].value);
   const [finderGoal, setFinderGoal] = useState<GoalId>('uebung');
+
+  useEffect(() => {
+    if (!preloadedData) return;
+
+    if (preloadedData.htmlCode && preloadedData.htmlCode.trim()) {
+      setEditorCode(preloadedData.htmlCode.trim());
+      setHeimiPreloadBanner(
+        preloadedData.sourceLabel ||
+          'Von Heimi vorbereitet – direkt in der Vorschau testen, anpassen oder als .html-Datei herunterladen.'
+      );
+      setTimeout(() => {
+        liveEditorCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 120);
+    }
+
+    if (preloadedData.subject) {
+      const matchedSubject = THURINGIA_REGELSCHULE_SUBJECTS.find(
+        (s) => s.value.toLowerCase() === preloadedData.subject!.trim().toLowerCase()
+      );
+      if (matchedSubject) setFinderSubject(matchedSubject.value);
+    }
+
+    if (preloadedData.topic && preloadedData.topic.trim()) {
+      setFinderTopic(preloadedData.topic.trim());
+      setTopicTouched(true);
+    }
+
+    if (preloadedData.grade) {
+      const matchedGrade = REGELSCHULE_GRADE_GROUPS.find(
+        (g) => g.value.toLowerCase() === preloadedData.grade!.trim().toLowerCase()
+      );
+      if (matchedGrade) setFinderGrade(matchedGrade.value);
+    }
+
+    if (preloadedData.goal && GOAL_OPTIONS.some((g) => g.id === preloadedData.goal)) {
+      setFinderGoal(preloadedData.goal);
+    }
+
+    onConsumePreloaded?.();
+  }, [preloadedData, onConsumePreloaded]);
 
   const handleSubjectChange = (val: string) => {
     setFinderSubject(val);
@@ -594,7 +650,25 @@ ${editorCode}
           </div>
 
           {/* Live Editor Card */}
-          <div className="bg-white rounded-2xl border border-hbs-slate-border/80 shadow-hbs-card p-5 sm:p-7 space-y-5">
+          <div
+            ref={liveEditorCardRef}
+            className="bg-white rounded-2xl border border-hbs-slate-border/80 shadow-hbs-card p-5 sm:p-7 space-y-5"
+          >
+            {heimiPreloadBanner && (
+              <div className="p-3.5 rounded-2xl bg-hbs-teal-light/80 border border-hbs-teal/30 flex items-center justify-between gap-3 text-xs font-bold text-hbs-teal-deep">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Sparkles className="w-4 h-4 shrink-0 text-hbs-teal" />
+                  <span className="truncate">{heimiPreloadBanner}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setHeimiPreloadBanner(null)}
+                  className="px-2.5 py-1 rounded-lg bg-white/80 hover:bg-white text-[11px] font-bold shrink-0 cursor-pointer"
+                >
+                  Ausblenden
+                </button>
+              </div>
+            )}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-xl bg-hbs-blue-light text-hbs-blue border border-hbs-blue/20 flex items-center justify-center shrink-0">
@@ -671,7 +745,7 @@ ${editorCode}
                 </span>
                 <iframe
                   title="Live-Vorschau des HTML-Codes"
-                  sandbox=""
+                  sandbox="allow-scripts"
                   srcDoc={iframeSrcDoc}
                   className="w-full min-h-[260px] rounded-2xl border border-hbs-slate-border bg-white p-3"
                 />

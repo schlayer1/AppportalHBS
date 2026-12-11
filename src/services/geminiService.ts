@@ -34,10 +34,16 @@ export interface GeminiChatMessage {
   text: string;
 }
 
+export interface GeminiInlineAttachment {
+  mimeType: string;
+  data: string;
+}
+
 interface GeminiCascadeRequest {
   key?: string;
   prompt?: string;
   messages?: GeminiChatMessage[];
+  attachments?: GeminiInlineAttachment[];
   systemInstruction?: string;
   temperature?: number;
   responseMimeType?: 'application/json' | 'text/plain';
@@ -186,11 +192,12 @@ class GeminiService {
 
   /**
    * Sendet ein Multi-Turn-Gespräch (z. B. für Heimi) über den sicheren Proxy /api/gemini
-   * inklusive nativer System-Instruktion und Gesprächsverlauf.
+   * inklusive nativer System-Instruktion, Gesprächsverlauf und optionalen Dateianhängen.
    */
   public async chatWithCascade(options: {
     key?: string;
     messages: GeminiChatMessage[];
+    attachments?: GeminiInlineAttachment[];
     systemInstruction?: string;
     temperature?: number;
     responseMimeType?: 'application/json' | 'text/plain';
@@ -211,6 +218,7 @@ class GeminiService {
         ? preference
         : this.inMemoryWorkingModel || 'auto';
     const hasMessages = Array.isArray(options.messages) && options.messages.length > 0;
+    const hasAttachments = Array.isArray(options.attachments) && options.attachments.length > 0;
 
     // 1. Primärer Pfad: Sicherer Serverless-Proxy (/api/gemini)
     try {
@@ -222,6 +230,7 @@ class GeminiService {
           systemPrompt: options.systemInstruction || '',
           userPrompt: options.prompt || '',
           messages: hasMessages ? options.messages : undefined,
+          attachments: hasAttachments ? options.attachments : undefined,
           model: requestedModel,
           temperature: options.temperature ?? 0.3,
           responseMimeType: options.responseMimeType,
@@ -273,35 +282,56 @@ class GeminiService {
     for (const model of candidateModels) {
       const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(customKey)}`;
       try {
-        const bodyPayload: any = hasMessages
-          ? {
-              contents: options.messages!.map((m) => ({
-                role: m.role,
-                parts: [{ text: m.text }],
-              })),
-              generationConfig: {
-                temperature: options.temperature ?? 0.3,
-                maxOutputTokens: options.maxOutputTokens ?? 4096,
-              },
+        const inlineParts = hasAttachments
+          ? options.attachments!.map((att) => ({
+              inlineData: { mimeType: att.mimeType, data: att.data },
+            }))
+          : [];
+
+        let contentsPayload: Array<{ role: string; parts: any[] }>;
+        if (hasMessages) {
+          contentsPayload = options.messages!.map((m) => ({
+            role: m.role,
+            parts: [{ text: m.text }],
+          }));
+          if (inlineParts.length > 0) {
+            let lastUserIdx = -1;
+            for (let i = contentsPayload.length - 1; i >= 0; i--) {
+              if (contentsPayload[i].role === 'user') {
+                lastUserIdx = i;
+                break;
+              }
             }
-          : {
-              contents: [
+            if (lastUserIdx !== -1) {
+              contentsPayload[lastUserIdx].parts = [
+                ...contentsPayload[lastUserIdx].parts,
+                ...inlineParts,
+              ];
+            }
+          }
+        } else {
+          contentsPayload = [
+            {
+              role: 'user',
+              parts: [
                 {
-                  role: 'user',
-                  parts: [
-                    {
-                      text: options.systemInstruction
-                        ? `${options.systemInstruction}\n\n${options.prompt || ''}`
-                        : options.prompt || '',
-                    },
-                  ],
+                  text: options.systemInstruction
+                    ? `${options.systemInstruction}\n\n${options.prompt || ''}`
+                    : options.prompt || '',
                 },
+                ...inlineParts,
               ],
-              generationConfig: {
-                temperature: options.temperature ?? 0.3,
-                maxOutputTokens: options.maxOutputTokens ?? 4096,
-              },
-            };
+            },
+          ];
+        }
+
+        const bodyPayload: any = {
+          contents: contentsPayload,
+          generationConfig: {
+            temperature: options.temperature ?? 0.3,
+            maxOutputTokens: options.maxOutputTokens ?? 4096,
+          },
+        };
 
         if (hasMessages && options.systemInstruction?.trim()) {
           bodyPayload.systemInstruction = {

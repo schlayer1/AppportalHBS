@@ -1,41 +1,69 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Check,
+  Code2,
   Copy,
   ExternalLink,
+  FileText,
   Filter,
   Flame,
+  FolderOpen,
+  Image as ImageIcon,
+  Loader2,
   Maximize2,
   MessageCircle,
   Mic,
   MicOff,
   Minimize2,
+  Paperclip,
   Play,
+  Presentation,
   QrCode,
   RotateCcw,
+  Search,
   Send,
   Settings,
   Sparkles,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
-import { AssistantAction, AssistantMessage } from '../../types/assistantTypes';
+import {
+  AssistantAction,
+  AssistantAttachment,
+  AssistantMessage,
+} from '../../types/assistantTypes';
+import { StorageFile, StorageFolder } from '../../types/storageTypes';
 import {
   ActiveDictationSession,
   isSpeechRecognitionSupported,
   startDictationSession,
 } from '../../services/speechDictationService';
+import {
+  buildFolderPathMap,
+  loadVisibleStorageData,
+  normalizeSearchText,
+} from '../../services/storageSearchService';
+import {
+  MAX_ATTACHMENTS_PER_TURN,
+  getStorageFileAiReadability,
+  loadR2StorageFileAsAttachment,
+  prepareLocalFileForHeimi,
+} from '../../utils/assistantFileUtils';
+import { formatFileSize } from '../../utils/fileUtils';
 import { HeimiMarkdown } from './HeimiMarkdown';
 
 interface HeimiChatPanelProps {
   messages: AssistantMessage[];
   isThinking: boolean;
+  loadingActionLabel?: string | null;
+  teacherId?: string;
   isExpandedWidth: boolean;
   onToggleExpandedWidth: () => void;
   hasCustomPosition: boolean;
   onResetPosition: () => void;
-  onSendMessage: (text: string) => void;
+  onSendMessage: (text: string, attachments?: AssistantAttachment[]) => void;
   onExecuteAction: (action: AssistantAction) => void;
   onClearChat: () => void;
   onOpenGeminiSettings: () => void;
@@ -48,16 +76,16 @@ const STARTER_PROMPTS = [
     prompt: 'Welche App im Portal eignet sich am besten für eine schnelle Live-Umfrage in der Klasse?',
   },
   {
+    label: 'Material in Dateiablage suchen',
+    prompt: 'Schau bitte in meiner Dateiablage nach vorhandenen Unterrichtsmaterialien und schlag mir Aktionen dazu vor.',
+  },
+  {
     label: 'Kahoot zu Bruchrechnung starten',
     prompt: 'Bereite mir ein HBS Kahoot!-Quiz zum Thema Bruchrechnung für Klasse 6 vor.',
   },
   {
-    label: '5-Minuten-Stundeneinstieg',
-    prompt: 'Gib mir eine kreative Idee für einen aktivierenden 5-Minuten-Stundeneinstieg in der Regelschule.',
-  },
-  {
-    label: 'Smartboard-Modus erklärt',
-    prompt: 'Wie funktioniert der Smartboard-Modus und wie entsperre ich ihn wieder?',
+    label: 'Interaktive HTML-Übung bauen',
+    prompt: 'Erstelle mir eine kleine interaktive HTML-Selbstcheck-Übung für die HTML-Werkstatt (Thema: Das Alte Ägypten, Kl. 5/6).',
   },
 ];
 
@@ -65,6 +93,12 @@ function getActionIcon(action: AssistantAction) {
   switch (action.type) {
     case 'prefill_kahoot':
       return <Flame className="w-3.5 h-3.5 text-purple-600 shrink-0" />;
+    case 'send_to_board':
+      return <Presentation className="w-3.5 h-3.5 text-emerald-600 shrink-0" />;
+    case 'prefill_html_werkstatt':
+      return <Code2 className="w-3.5 h-3.5 text-hbs-teal-deep shrink-0" />;
+    case 'attach_storage_file':
+      return <FolderOpen className="w-3.5 h-3.5 text-hbs-amber-dark shrink-0" />;
     case 'open_qr':
       return <QrCode className="w-3.5 h-3.5 text-hbs-amber-dark shrink-0" />;
     case 'filter_portal':
@@ -83,6 +117,8 @@ function getActionIcon(action: AssistantAction) {
 export const HeimiChatPanel: React.FC<HeimiChatPanelProps> = ({
   messages,
   isThinking,
+  loadingActionLabel,
+  teacherId,
   isExpandedWidth,
   onToggleExpandedWidth,
   hasCustomPosition,
@@ -94,13 +130,25 @@ export const HeimiChatPanel: React.FC<HeimiChatPanelProps> = ({
   onClose,
 }) => {
   const [input, setInput] = useState('');
+  const [pendingAttachments, setPendingAttachments] = useState<AssistantAttachment[]>([]);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [isListening, setIsListening] = useState(false);
   const [isTranscribing, setIsTranscribing] = useState(false);
-  const [micError, setMicError] = useState<string | null>(null);
+  const [isPreparingFile, setIsPreparingFile] = useState(false);
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false);
+  const [inputError, setInputError] = useState<string | null>(null);
+
+  // R2 / Firestore Storage Picker state
+  const [isStoragePickerOpen, setIsStoragePickerOpen] = useState(false);
+  const [storageSearch, setStorageSearch] = useState('');
+  const [isLoadingStorageList, setIsLoadingStorageList] = useState(false);
+  const [loadingStorageFileId, setLoadingStorageFileId] = useState<string | null>(null);
+  const [storageFiles, setStorageFiles] = useState<StorageFile[]>([]);
+  const [storageFolders, setStorageFolders] = useState<StorageFolder[]>([]);
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const dictationRef = useRef<ActiveDictationSession | null>(null);
   const preDictationTextRef = useRef<string>('');
   const dictationTokenRef = useRef<number>(0);
@@ -121,7 +169,7 @@ export const HeimiChatPanel: React.FC<HeimiChatPanelProps> = ({
   // Auto-scroll to latest message or thinking indicator
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [messages, isThinking]);
+  }, [messages, isThinking, loadingActionLabel]);
 
   // Focus textarea on panel open
   useEffect(() => {
@@ -150,20 +198,137 @@ export const HeimiChatPanel: React.FC<HeimiChatPanelProps> = ({
     el.style.height = `${Math.min(el.scrollHeight, 128)}px`;
   }, [input]);
 
+  // Load storage list when picker opens
+  useEffect(() => {
+    if (!isStoragePickerOpen) return;
+    let cancelled = false;
+    setIsLoadingStorageList(true);
+    loadVisibleStorageData(teacherId)
+      .then((res) => {
+        if (cancelled) return;
+        setStorageFiles(res.files);
+        setStorageFolders(res.folders);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setInputError('Dateiablage konnte gerade nicht geladen werden.');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingStorageList(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isStoragePickerOpen, teacherId]);
+
+  const folderPathMap = useMemo(
+    () => buildFolderPathMap(storageFolders),
+    [storageFolders]
+  );
+
+  const filteredStorageFiles = useMemo(() => {
+    const q = normalizeSearchText(storageSearch);
+    const readable = storageFiles.filter((f) => getStorageFileAiReadability(f));
+    const list = q
+      ? readable.filter((f) => {
+          const folder = f.folderId ? folderPathMap.get(f.folderId) || '' : '';
+          const haystack = normalizeSearchText(
+            `${f.name} ${folder} ${f.subject || ''} ${f.grade || ''} ${(f.tags || []).join(' ')}`
+          );
+          return haystack.includes(q);
+        })
+      : readable;
+
+    return [...list].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0, 30);
+  }, [storageFiles, storageSearch, folderPathMap]);
+
+  const addLocalFiles = async (files: FileList | File[]) => {
+    const fileArray = Array.from(files);
+    if (fileArray.length === 0) return;
+
+    setInputError(null);
+    const remainingSlots = MAX_ATTACHMENTS_PER_TURN - pendingAttachments.length;
+    if (remainingSlots <= 0) {
+      setInputError(`Maximal ${MAX_ATTACHMENTS_PER_TURN} Anhänge pro Nachricht möglich.`);
+      return;
+    }
+
+    setIsPreparingFile(true);
+    try {
+      const toProcess = fileArray.slice(0, remainingSlots);
+      const prepared: AssistantAttachment[] = [];
+      for (const f of toProcess) {
+        const att = await prepareLocalFileForHeimi(f);
+        prepared.push(att);
+      }
+      setPendingAttachments((prev) => [...prev, ...prepared].slice(0, MAX_ATTACHMENTS_PER_TURN));
+      if (fileArray.length > remainingSlots) {
+        setInputError(`Es wurden die ersten ${remainingSlots} Datei(en) angehängt (Limit: ${MAX_ATTACHMENTS_PER_TURN}).`);
+      }
+    } catch (err: any) {
+      setInputError(err?.message || 'Datei konnte nicht vorbereitet werden.');
+    } finally {
+      setIsPreparingFile(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const handleAttachStorageFile = async (file: StorageFile) => {
+    if (pendingAttachments.length >= MAX_ATTACHMENTS_PER_TURN) {
+      setInputError(`Maximal ${MAX_ATTACHMENTS_PER_TURN} Anhänge pro Nachricht möglich.`);
+      return;
+    }
+    if (pendingAttachments.some((a) => a.sourceStorageFileId === file.id)) {
+      setIsStoragePickerOpen(false);
+      return;
+    }
+
+    setInputError(null);
+    setLoadingStorageFileId(file.id);
+    try {
+      const att = await loadR2StorageFileAsAttachment(file);
+      setPendingAttachments((prev) => [...prev, att].slice(0, MAX_ATTACHMENTS_PER_TURN));
+      setIsStoragePickerOpen(false);
+      textareaRef.current?.focus();
+    } catch (err: any) {
+      setInputError(err?.message || 'Datei konnte nicht aus der Ablage geladen werden.');
+    } finally {
+      setLoadingStorageFileId(null);
+    }
+  };
+
   const handleSubmit = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     const trimmed = input.trim();
-    if (!trimmed || isThinking) return;
+    const hasAttachments = pendingAttachments.length > 0;
+    if ((!trimmed && !hasAttachments) || isThinking || isPreparingFile) return;
+
     abortActiveDictation();
+    const attachmentsToSend = [...pendingAttachments];
+    const messageText =
+      trimmed ||
+      'Analysiere die angehängte Datei und schlage passende Aktionen (z. B. Kahoot, Tafelbild oder HTML-Übung) vor.';
+
     setInput('');
-    setMicError(null);
-    onSendMessage(trimmed);
+    setPendingAttachments([]);
+    setInputError(null);
+    setIsStoragePickerOpen(false);
+    onSendMessage(messageText, attachmentsToSend);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       handleSubmit();
+    }
+  };
+
+  const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const files = e.clipboardData?.files;
+    if (files && files.length > 0) {
+      e.preventDefault();
+      addLocalFiles(files);
     }
   };
 
@@ -178,7 +343,7 @@ export const HeimiChatPanel: React.FC<HeimiChatPanelProps> = ({
   };
 
   const handleToggleMic = async () => {
-    setMicError(null);
+    setInputError(null);
     if (isListening && dictationRef.current) {
       const token = dictationTokenRef.current;
       const activeSession = dictationRef.current;
@@ -194,7 +359,7 @@ export const HeimiChatPanel: React.FC<HeimiChatPanelProps> = ({
         }
       } catch (err: any) {
         if (token === dictationTokenRef.current) {
-          setMicError(err?.message || 'Spracheingabe konnte nicht abgeschlossen werden.');
+          setInputError(err?.message || 'Spracheingabe konnte nicht abgeschlossen werden.');
         }
       } finally {
         if (token === dictationTokenRef.current) {
@@ -224,7 +389,7 @@ export const HeimiChatPanel: React.FC<HeimiChatPanelProps> = ({
         },
         onError: (msg) => {
           if (token === dictationTokenRef.current) {
-            setMicError(msg);
+            setInputError(msg);
           }
         },
       });
@@ -236,13 +401,50 @@ export const HeimiChatPanel: React.FC<HeimiChatPanelProps> = ({
     } catch {
       if (token === dictationTokenRef.current) {
         setIsListening(false);
-        setMicError('Mikrofon konnte nicht gestartet werden.');
+        setInputError('Mikrofon konnte nicht gestartet werden.');
       }
     }
   };
 
+  const canSend =
+    (Boolean(input.trim()) || pendingAttachments.length > 0) &&
+    !isThinking &&
+    !isTranscribing &&
+    !isPreparingFile;
+
   return (
-    <div className="flex flex-col h-full w-full ios-glass rounded-3xl overflow-hidden border border-white/80 shadow-[0_24px_60px_-12px_rgba(9,29,46,0.34)]">
+    <div
+      onDragOver={(e) => {
+        if (e.dataTransfer?.types?.includes('Files')) {
+          e.preventDefault();
+          setIsDraggingFiles(true);
+        }
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target || !e.currentTarget.contains(e.relatedTarget as Node)) {
+          setIsDraggingFiles(false);
+        }
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        setIsDraggingFiles(false);
+        if (e.dataTransfer?.files?.length) {
+          addLocalFiles(e.dataTransfer.files);
+        }
+      }}
+      className="relative flex flex-col h-full w-full ios-glass rounded-3xl overflow-hidden border border-white/80 shadow-[0_24px_60px_-12px_rgba(9,29,46,0.34)]"
+    >
+      {/* Drag & Drop File Overlay */}
+      {isDraggingFiles && (
+        <div className="absolute inset-0 z-50 bg-hbs-blue/90 backdrop-blur-sm text-white flex flex-col items-center justify-center p-6 text-center pointer-events-none animate-fadeIn">
+          <Upload className="w-12 h-12 mb-3 animate-bounce" />
+          <p className="text-base font-black">Datei oder Foto hier ablegen</p>
+          <p className="text-xs text-cyan-100 mt-1">
+            Fotos von Buchseiten, PDFs (bis 2,8 MB) oder Textdateien
+          </p>
+        </div>
+      )}
+
       {/* Header */}
       <header className="relative px-4 py-3 bg-gradient-to-r from-[#072B3B] via-[#0B5A7A] to-[#007B72] text-white flex items-center justify-between gap-2 shrink-0 border-b border-white/15">
         <div className="flex items-center gap-3 min-w-0">
@@ -256,7 +458,6 @@ export const HeimiChatPanel: React.FC<HeimiChatPanelProps> = ({
                 }`}
               />
             </div>
-            {/* Concept-inspired mini status icons */}
             {isThinking && (
               <>
                 <span className="heimi-orbit-1 absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-hbs-amber text-white flex items-center justify-center shadow-xs">
@@ -280,9 +481,11 @@ export const HeimiChatPanel: React.FC<HeimiChatPanelProps> = ({
               </span>
             </div>
             <p className="text-[11px] text-cyan-100/85 truncate">
-              {isThinking
-                ? 'Heimi überlegt kurz…'
-                : 'Dein HBS-Lotse für Rat & Tat'}
+              {loadingActionLabel
+                ? loadingActionLabel
+                : isThinking
+                  ? 'Heimi liest & denkt mit…'
+                  : 'Dein HBS-Lotse für Rat & Tat'}
             </p>
           </div>
         </div>
@@ -321,7 +524,8 @@ export const HeimiChatPanel: React.FC<HeimiChatPanelProps> = ({
               onClick={() => {
                 abortActiveDictation();
                 setInput('');
-                setMicError(null);
+                setPendingAttachments([]);
+                setInputError(null);
                 onClearChat();
               }}
               title="Neuen Chat starten (Verlauf leeren)"
@@ -348,7 +552,6 @@ export const HeimiChatPanel: React.FC<HeimiChatPanelProps> = ({
       <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4 bg-gradient-to-b from-slate-50/90 to-white/95">
         {messages.length === 0 ? (
           <div className="flex flex-col items-center text-center pt-2 pb-1">
-            {/* Mascot Welcome Showcase */}
             <div className="relative flex flex-col items-center justify-center mb-3">
               <div className="relative z-10 w-24 h-28 flex items-center justify-center">
                 <img
@@ -357,7 +560,6 @@ export const HeimiChatPanel: React.FC<HeimiChatPanelProps> = ({
                   className="w-full h-full object-contain drop-shadow-[0_10px_18px_rgba(11,123,167,0.28)] heimi-float-idle"
                 />
               </div>
-              {/* Cyan & Amber hover rings inspired by concept */}
               <div className="heimi-ring-cyan w-16 h-3 rounded-full border-2 border-cyan-400/75 shadow-[0_0_12px_rgba(34,211,238,0.65)] -mt-2" />
               <div className="heimi-ring-amber w-10 h-2 rounded-full border-2 border-hbs-amber/80 shadow-[0_0_10px_rgba(243,146,0,0.55)] mt-0.5" />
             </div>
@@ -365,8 +567,8 @@ export const HeimiChatPanel: React.FC<HeimiChatPanelProps> = ({
             <h3 className="text-base font-extrabold text-hbs-slate-dark">
               Hey! Ich bin Heimi.
             </h3>
-            <p className="text-xs text-hbs-slate-muted mt-1 max-w-[320px] leading-relaxed">
-              Frag mich nach passenden Schul-Apps, Handbuch-Tipps oder Unterrichtsideen – ich kann Tools für dich auch direkt öffnen oder ein Kahoot-Quiz vorbereiten.
+            <p className="text-xs text-hbs-slate-muted mt-1 max-w-[330px] leading-relaxed">
+              Lad ein Foto deiner Lehrbuchseite oder ein PDF hoch, durchsuche deine Dateiablage und starte mit 1 Klick ein <b>Kahoot</b>, die <b>Digitale Tafel</b> oder die <b>HTML-Werkstatt</b>.
             </p>
 
             {/* Starter Prompt Chips */}
@@ -413,6 +615,35 @@ export const HeimiChatPanel: React.FC<HeimiChatPanelProps> = ({
                         : 'bg-white border border-slate-200/90 text-hbs-slate-dark rounded-bl-md'
                   }`}
                 >
+                  {/* Sent Attachment Chips */}
+                  {msg.attachments && msg.attachments.length > 0 && (
+                    <div className="mb-2 flex flex-wrap gap-1.5">
+                      {msg.attachments.map((att, aIdx) => (
+                        <div
+                          key={`${msg.id}-att-${aIdx}`}
+                          className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-xl text-[11px] font-bold ${
+                            isUser
+                              ? 'bg-white/15 text-white border border-white/25'
+                              : 'bg-slate-100 text-slate-700 border border-slate-200'
+                          }`}
+                        >
+                          {att.previewDataUrl ? (
+                            <img
+                              src={att.previewDataUrl}
+                              alt={att.name}
+                              className="w-5 h-5 rounded object-cover shrink-0"
+                            />
+                          ) : att.kind === 'image' ? (
+                            <ImageIcon className="w-3.5 h-3.5 shrink-0" />
+                          ) : (
+                            <FileText className="w-3.5 h-3.5 shrink-0" />
+                          )}
+                          <span className="truncate max-w-[160px]">{att.name}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
                   {isUser ? (
                     <p className="text-[13.5px] leading-relaxed whitespace-pre-wrap break-words">
                       {msg.text}
@@ -428,8 +659,9 @@ export const HeimiChatPanel: React.FC<HeimiChatPanelProps> = ({
                             <button
                               key={`${msg.id}-act-${idx}`}
                               type="button"
+                              disabled={Boolean(loadingActionLabel) || isThinking}
                               onClick={() => onExecuteAction(action)}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-hbs-blue-soft hover:bg-hbs-blue text-hbs-blue-dark hover:text-white border border-hbs-blue/25 text-xs font-bold transition-all active:scale-95 shadow-2xs"
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-hbs-blue-soft hover:bg-hbs-blue text-hbs-blue-dark hover:text-white border border-hbs-blue/25 text-xs font-bold transition-all active:scale-95 shadow-2xs disabled:opacity-50"
                             >
                               {getActionIcon(action)}
                               <span>{action.label}</span>
@@ -438,7 +670,6 @@ export const HeimiChatPanel: React.FC<HeimiChatPanelProps> = ({
                         </div>
                       )}
 
-                      {/* API Key Config Shortcut on Auth Error */}
                       {msg.needsApiKeyConfig && (
                         <div className="mt-2.5">
                           <button
@@ -452,7 +683,6 @@ export const HeimiChatPanel: React.FC<HeimiChatPanelProps> = ({
                         </div>
                       )}
 
-                      {/* Follow-Up Suggestion Chips */}
                       {msg.followUps && msg.followUps.length > 0 && (
                         <div className="mt-2.5 flex flex-wrap gap-1.5">
                           {msg.followUps.map((followUp, fIdx) => (
@@ -469,7 +699,6 @@ export const HeimiChatPanel: React.FC<HeimiChatPanelProps> = ({
                         </div>
                       )}
 
-                      {/* Copy Message Footer */}
                       {!msg.isError && (
                         <div className="mt-2 flex items-center justify-end gap-2">
                           <button
@@ -500,13 +729,12 @@ export const HeimiChatPanel: React.FC<HeimiChatPanelProps> = ({
           })
         )}
 
-        {/* Thinking Bubble */}
-        {isThinking && (
+        {(isThinking || loadingActionLabel) && (
           <div className="flex items-end gap-2 justify-start animate-fadeIn">
             <div className="w-8 h-8 rounded-xl bg-hbs-blue-soft border border-hbs-blue/20 p-0.5 shrink-0 flex items-center justify-center">
               <img
                 src="/heimi-mascot.png"
-                alt="Heimi denkt nach"
+                alt="Heimi arbeitet"
                 className="w-full h-full object-contain heimi-float-thinking"
               />
             </div>
@@ -517,7 +745,7 @@ export const HeimiChatPanel: React.FC<HeimiChatPanelProps> = ({
                 <span className="w-2 h-2 rounded-full bg-hbs-amber animate-bounce" />
               </span>
               <span className="text-xs font-semibold text-hbs-slate-muted">
-                Heimi sucht & denkt mit…
+                {loadingActionLabel || 'Heimi sucht & denkt mit…'}
               </span>
             </div>
           </div>
@@ -526,33 +754,196 @@ export const HeimiChatPanel: React.FC<HeimiChatPanelProps> = ({
         <div ref={messagesEndRef} />
       </div>
 
+      {/* Inline R2 Storage File Picker Popover */}
+      {isStoragePickerOpen && (
+        <div className="border-t border-slate-200 bg-white/98 px-3.5 py-2.5 max-h-60 flex flex-col gap-2 shrink-0 animate-fadeIn">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-extrabold text-hbs-slate-dark">
+              <FolderOpen className="w-4 h-4 text-hbs-blue" />
+              <span>Datei aus deiner Ablage wählen</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsStoragePickerOpen(false)}
+              className="p-1 rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-600"
+              aria-label="Ablage-Auswahl schließen"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={storageSearch}
+              onChange={(e) => setStorageSearch(e.target.value)}
+              placeholder="Nach Thema, Datei oder Fach suchen (z. B. Ägypten)…"
+              className="w-full pl-8 pr-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-hbs-slate-dark outline-none focus:border-hbs-blue"
+            />
+          </div>
+
+          <div className="overflow-y-auto space-y-1 pr-0.5 max-h-36">
+            {isLoadingStorageList ? (
+              <div className="py-4 flex items-center justify-center gap-2 text-xs text-slate-500">
+                <Loader2 className="w-4 h-4 animate-spin text-hbs-blue" />
+                <span>Lade Dateiablage…</span>
+              </div>
+            ) : filteredStorageFiles.length === 0 ? (
+              <p className="py-3 text-center text-xs text-slate-400">
+                Keine passenden PDF-, Bild- oder Textdateien (≤ 3 MB) gefunden.
+              </p>
+            ) : (
+              filteredStorageFiles.map((file) => {
+                const folderName = file.folderId
+                  ? folderPathMap.get(file.folderId) || (file.isShared ? 'Kollegiums-Austausch' : 'Mein Speicher')
+                  : file.isShared
+                    ? 'Kollegiums-Austausch'
+                    : 'Mein Speicher';
+                const isThisLoading = loadingStorageFileId === file.id;
+                return (
+                  <button
+                    key={file.id}
+                    type="button"
+                    disabled={Boolean(loadingStorageFileId)}
+                    onClick={() => handleAttachStorageFile(file)}
+                    className="w-full px-2.5 py-1.5 rounded-xl hover:bg-hbs-blue-soft/80 border border-transparent hover:border-hbs-blue/25 flex items-center justify-between gap-2 text-left transition-colors disabled:opacity-60"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-hbs-slate-dark truncate">
+                        {file.name}
+                      </p>
+                      <p className="text-[10.5px] text-slate-500 truncate">
+                        {folderName} · {formatFileSize(file.fileSize)}
+                      </p>
+                    </div>
+                    {isThisLoading ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-hbs-blue shrink-0" />
+                    ) : (
+                      <span className="px-2 py-0.5 rounded-lg bg-slate-100 text-[10px] font-bold text-hbs-blue-dark shrink-0">
+                        Anhängen
+                      </span>
+                    )}
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Input Area */}
       <form
         onSubmit={handleSubmit}
         className="px-3.5 pt-2.5 pb-3 bg-white/95 border-t border-slate-200/80 shrink-0"
       >
-        {micError && (
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          accept="image/*,.pdf,.txt,.md,.csv"
+          onChange={(e) => {
+            if (e.target.files) addLocalFiles(e.target.files);
+          }}
+          className="hidden"
+        />
+
+        {inputError && (
           <p className="text-[11px] text-rose-600 font-semibold mb-1.5 px-1">
-            {micError}
+            {inputError}
           </p>
         )}
 
-        <div className="flex items-end gap-2 bg-slate-50 border border-slate-200/90 focus-within:border-hbs-blue focus-within:bg-white rounded-2xl px-3 py-2 transition-all shadow-2xs">
+        {/* Pending Attachments Preview Strip */}
+        {pendingAttachments.length > 0 && (
+          <div className="mb-2 flex flex-wrap gap-1.5">
+            {pendingAttachments.map((att) => (
+              <div
+                key={att.id}
+                className="inline-flex items-center gap-1.5 pl-1.5 pr-1 py-1 rounded-xl bg-hbs-blue-soft border border-hbs-blue/25 text-xs text-hbs-slate-dark max-w-full"
+              >
+                {att.previewDataUrl ? (
+                  <img
+                    src={att.previewDataUrl}
+                    alt={att.name}
+                    className="w-6 h-6 rounded-lg object-cover shrink-0"
+                  />
+                ) : (
+                  <div className="w-6 h-6 rounded-lg bg-white text-hbs-blue flex items-center justify-center shrink-0">
+                    <FileText className="w-3.5 h-3.5" />
+                  </div>
+                )}
+                <div className="min-w-0 leading-tight">
+                  <p className="text-[11px] font-bold truncate max-w-[140px]">{att.name}</p>
+                  <p className="text-[9.5px] text-hbs-slate-muted">
+                    {formatFileSize(att.sizeBytes)}
+                    {att.sourceStorageFileId ? ' · Ablage' : ''}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPendingAttachments((prev) => prev.filter((a) => a.id !== att.id))
+                  }
+                  className="w-5 h-5 rounded-lg hover:bg-rose-100 text-slate-400 hover:text-rose-600 flex items-center justify-center shrink-0"
+                  aria-label={`${att.name} entfernen`}
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div className="flex items-end gap-1.5 bg-slate-50 border border-slate-200/90 focus-within:border-hbs-blue focus-within:bg-white rounded-2xl px-2.5 py-2 transition-all shadow-2xs">
+          {/* Local File Upload */}
+          <button
+            type="button"
+            disabled={isThinking || isPreparingFile || pendingAttachments.length >= MAX_ATTACHMENTS_PER_TURN}
+            onClick={() => fileInputRef.current?.click()}
+            title="Foto einer Lehrbuchseite, PDF (≤ 2,8 MB) oder Textdatei hochladen"
+            aria-label="Datei oder Foto anhängen"
+            className="w-8 h-8 rounded-xl bg-slate-200/75 hover:bg-hbs-blue-soft text-slate-600 hover:text-hbs-blue flex items-center justify-center shrink-0 transition-colors disabled:opacity-45"
+          >
+            {isPreparingFile ? (
+              <Loader2 className="w-4 h-4 animate-spin text-hbs-blue" />
+            ) : (
+              <Paperclip className="w-4 h-4" />
+            )}
+          </button>
+
+          {/* Cloudflare R2 / Firestore Storage Picker */}
+          <button
+            type="button"
+            disabled={isThinking || pendingAttachments.length >= MAX_ATTACHMENTS_PER_TURN}
+            onClick={() => setIsStoragePickerOpen((v) => !v)}
+            title="Material aus deiner Dateiablage (Cloudflare R2) auswählen"
+            aria-label="Aus Dateiablage wählen"
+            className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 transition-colors disabled:opacity-45 ${
+              isStoragePickerOpen
+                ? 'bg-hbs-blue text-white'
+                : 'bg-slate-200/75 hover:bg-hbs-blue-soft text-slate-600 hover:text-hbs-blue'
+            }`}
+          >
+            <FolderOpen className="w-4 h-4" />
+          </button>
+
           <textarea
             ref={textareaRef}
             rows={1}
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleKeyDown}
+            onPaste={handlePaste}
             disabled={isThinking || isTranscribing}
             placeholder={
               isListening
-                ? 'Ich höre zu… tippe oder klicke Stopp'
+                ? 'Ich höre zu… sprich oder klicke Senden'
                 : isTranscribing
                   ? 'Sprache wird verfeinert…'
-                  : 'Frag Heimi nach Apps, Tipps oder Ideen…'
+                  : 'Frag Heimi oder häng Foto/PDF an…'
             }
-            className="flex-1 bg-transparent resize-none outline-none text-[13.5px] text-hbs-slate-dark placeholder:text-slate-400 max-h-32 py-1 leading-snug"
+            className="flex-1 bg-transparent resize-none outline-none text-[13.5px] text-hbs-slate-dark placeholder:text-slate-400 max-h-32 py-1 px-1 leading-snug"
           />
 
           {speechSupported && (
@@ -562,7 +953,7 @@ export const HeimiChatPanel: React.FC<HeimiChatPanelProps> = ({
               disabled={isThinking || isTranscribing}
               title={isListening ? 'Aufnahme beenden' : 'Per Mikrofon diktieren'}
               aria-label={isListening ? 'Aufnahme beenden' : 'Spracheingabe starten'}
-              className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 transition-all active:scale-95 ${
+              className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 transition-all active:scale-95 ${
                 isListening
                   ? 'bg-rose-500 text-white shadow-md ring-4 ring-rose-500/25 animate-pulse'
                   : 'bg-slate-200/75 hover:bg-hbs-blue-soft text-slate-600 hover:text-hbs-blue'
@@ -574,17 +965,17 @@ export const HeimiChatPanel: React.FC<HeimiChatPanelProps> = ({
 
           <button
             type="submit"
-            disabled={!input.trim() || isThinking || isTranscribing}
+            disabled={!canSend}
             title="Nachricht an Heimi senden"
             aria-label="Nachricht senden"
-            className="w-9 h-9 rounded-xl bg-gradient-to-br from-hbs-blue to-hbs-teal hover:from-hbs-blue-deep hover:to-hbs-teal-deep disabled:from-slate-200 disabled:to-slate-200 disabled:text-slate-400 text-white flex items-center justify-center shrink-0 shadow-xs transition-all active:scale-95"
+            className="w-8 h-8 rounded-xl bg-gradient-to-br from-hbs-blue to-hbs-teal hover:from-hbs-blue-deep hover:to-hbs-teal-deep disabled:from-slate-200 disabled:to-slate-200 disabled:text-slate-400 text-white flex items-center justify-center shrink-0 shadow-xs transition-all active:scale-95"
           >
             <Send className="w-4 h-4" />
           </button>
         </div>
 
         <p className="mt-1.5 text-[10px] text-center text-slate-400 font-medium">
-          Nur für diese Sitzung · Bitte keine Schüler-Klarnamen eingeben
+          Nur für diese Sitzung · Keine Klassenlisten oder Schüler-Klarnamen hochladen
         </p>
       </form>
     </div>
