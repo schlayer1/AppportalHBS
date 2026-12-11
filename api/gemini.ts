@@ -15,6 +15,31 @@ const CANDIDATE_FLASH_MODELS = [
 ];
 
 const REQUEST_TIMEOUT_MS = 45000;
+const MAX_CHAT_MESSAGES = 20;
+const MAX_MESSAGE_CHARS = 12000;
+
+interface SanitizedChatMessage {
+  role: 'user' | 'model';
+  text: string;
+}
+
+function sanitizeChatMessages(rawMessages: unknown): SanitizedChatMessage[] {
+  if (!Array.isArray(rawMessages)) return [];
+  const cleaned: SanitizedChatMessage[] = [];
+  for (const item of rawMessages) {
+    if (!item || typeof item !== 'object') continue;
+    const text = typeof (item as any).text === 'string' ? (item as any).text.trim() : '';
+    if (!text) continue;
+    const rawRole = (item as any).role;
+    const role: 'user' | 'model' =
+      rawRole === 'model' || rawRole === 'assistant' ? 'model' : 'user';
+    cleaned.push({
+      role,
+      text: text.slice(0, MAX_MESSAGE_CHARS),
+    });
+  }
+  return cleaned.slice(-MAX_CHAT_MESSAGES);
+}
 
 function isOriginAllowed(urlStr: string, requestHost: string): boolean {
   try {
@@ -95,11 +120,14 @@ export default async function handler(req: any, res: any) {
     const {
       systemPrompt,
       userPrompt,
+      messages,
       model,
       temperature = 0.3,
       responseMimeType,
       maxOutputTokens = 4096,
     } = body;
+
+    const sanitizedMessages = sanitizeChatMessages(messages);
 
     const clientKey =
       typeof body.apiKey === 'string' && body.apiKey.trim() && body.apiKey.trim() !== 'serverless-proxy'
@@ -115,8 +143,8 @@ export default async function handler(req: any, res: any) {
       });
     }
 
-    if (!userPrompt && !systemPrompt) {
-      return res.status(400).json({ error: 'userPrompt oder systemPrompt erforderlich.' });
+    if (sanitizedMessages.length === 0 && !userPrompt && !systemPrompt) {
+      return res.status(400).json({ error: 'userPrompt, messages oder systemPrompt erforderlich.' });
     }
 
     const candidateModels: string[] = [];
@@ -129,7 +157,7 @@ export default async function handler(req: any, res: any) {
       }
     }
 
-    const fullPrompt = systemPrompt ? `${systemPrompt}\n\n${userPrompt || ''}`.trim() : String(userPrompt);
+    const fullPrompt = systemPrompt ? `${systemPrompt}\n\n${userPrompt || ''}`.trim() : String(userPrompt || '');
     let lastErrorMessage = '';
 
     for (const currentModel of candidateModels) {
@@ -146,14 +174,31 @@ export default async function handler(req: any, res: any) {
           generationConfig.responseMimeType = 'application/json';
         }
 
+        const requestBody: Record<string, any> =
+          sanitizedMessages.length > 0
+            ? {
+                contents: sanitizedMessages.map((m) => ({
+                  role: m.role,
+                  parts: [{ text: m.text }],
+                })),
+                generationConfig,
+              }
+            : {
+                contents: [{ role: 'user', parts: [{ text: fullPrompt }] }],
+                generationConfig,
+              };
+
+        if (sanitizedMessages.length > 0 && typeof systemPrompt === 'string' && systemPrompt.trim()) {
+          requestBody.systemInstruction = {
+            parts: [{ text: systemPrompt.trim() }],
+          };
+        }
+
         const response = await fetch(endpoint, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           signal: controller.signal,
-          body: JSON.stringify({
-            contents: [{ role: 'user', parts: [{ text: fullPrompt }] }],
-            generationConfig,
-          }),
+          body: JSON.stringify(requestBody),
         });
 
         clearTimeout(timeoutId);

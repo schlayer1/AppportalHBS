@@ -29,6 +29,23 @@ export interface GeminiTestResult {
   message: string;
 }
 
+export interface GeminiChatMessage {
+  role: 'user' | 'model';
+  text: string;
+}
+
+interface GeminiCascadeRequest {
+  key?: string;
+  prompt?: string;
+  messages?: GeminiChatMessage[];
+  systemInstruction?: string;
+  temperature?: number;
+  responseMimeType?: 'application/json' | 'text/plain';
+  preferredModel?: string;
+  availableModels?: string[];
+  maxOutputTokens?: number;
+}
+
 class GeminiService {
   private inMemoryWorkingModel: string | null = null;
 
@@ -150,7 +167,7 @@ class GeminiService {
   }
 
   /**
-   * Sendet eine Anfrage primär über den sicheren Vercel Serverless Proxy (/api/gemini).
+   * Sendet eine Single-Turn-Anfrage primär über den sicheren Vercel Serverless Proxy (/api/gemini).
    * Direktaufruf erfolgt nur noch als Fallback bei rein statischem Hosting (404),
    * falls die Lehrkraft explizit einen persönlichen BYOK-Key hinterlegt hat.
    */
@@ -162,13 +179,38 @@ class GeminiService {
     responseMimeType?: 'application/json' | 'text/plain';
     preferredModel?: string;
     availableModels?: string[];
+    maxOutputTokens?: number;
   }): Promise<{ text: string; modelUsed: string }> {
+    return this.runCascadeRequest(options);
+  }
+
+  /**
+   * Sendet ein Multi-Turn-Gespräch (z. B. für Heimi) über den sicheren Proxy /api/gemini
+   * inklusive nativer System-Instruktion und Gesprächsverlauf.
+   */
+  public async chatWithCascade(options: {
+    key?: string;
+    messages: GeminiChatMessage[];
+    systemInstruction?: string;
+    temperature?: number;
+    responseMimeType?: 'application/json' | 'text/plain';
+    preferredModel?: string;
+    availableModels?: string[];
+    maxOutputTokens?: number;
+  }): Promise<{ text: string; modelUsed: string }> {
+    return this.runCascadeRequest(options);
+  }
+
+  private async runCascadeRequest(
+    options: GeminiCascadeRequest
+  ): Promise<{ text: string; modelUsed: string }> {
     const customKey = options.key?.trim() || this.getApiKey();
     const preference = options.preferredModel || this.getSelectedModelPreference();
     const requestedModel =
       preference && preference !== 'auto'
         ? preference
         : this.inMemoryWorkingModel || 'auto';
+    const hasMessages = Array.isArray(options.messages) && options.messages.length > 0;
 
     // 1. Primärer Pfad: Sicherer Serverless-Proxy (/api/gemini)
     try {
@@ -178,10 +220,12 @@ class GeminiService {
         body: JSON.stringify({
           apiKey: customKey || 'serverless-proxy',
           systemPrompt: options.systemInstruction || '',
-          userPrompt: options.prompt,
+          userPrompt: options.prompt || '',
+          messages: hasMessages ? options.messages : undefined,
           model: requestedModel,
           temperature: options.temperature ?? 0.3,
           responseMimeType: options.responseMimeType,
+          maxOutputTokens: options.maxOutputTokens ?? 4096,
         }),
       });
 
@@ -229,24 +273,41 @@ class GeminiService {
     for (const model of candidateModels) {
       const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(customKey)}`;
       try {
-        const bodyPayload: any = {
-          contents: [
-            {
-              role: 'user',
-              parts: [
+        const bodyPayload: any = hasMessages
+          ? {
+              contents: options.messages!.map((m) => ({
+                role: m.role,
+                parts: [{ text: m.text }],
+              })),
+              generationConfig: {
+                temperature: options.temperature ?? 0.3,
+                maxOutputTokens: options.maxOutputTokens ?? 4096,
+              },
+            }
+          : {
+              contents: [
                 {
-                  text: options.systemInstruction
-                    ? `${options.systemInstruction}\n\n${options.prompt}`
-                    : options.prompt,
+                  role: 'user',
+                  parts: [
+                    {
+                      text: options.systemInstruction
+                        ? `${options.systemInstruction}\n\n${options.prompt || ''}`
+                        : options.prompt || '',
+                    },
+                  ],
                 },
               ],
-            },
-          ],
-          generationConfig: {
-            temperature: options.temperature ?? 0.3,
-            maxOutputTokens: 4096,
-          },
-        };
+              generationConfig: {
+                temperature: options.temperature ?? 0.3,
+                maxOutputTokens: options.maxOutputTokens ?? 4096,
+              },
+            };
+
+        if (hasMessages && options.systemInstruction?.trim()) {
+          bodyPayload.systemInstruction = {
+            parts: [{ text: options.systemInstruction.trim() }],
+          };
+        }
 
         if (options.responseMimeType === 'application/json') {
           bodyPayload.generationConfig.responseMimeType = 'application/json';
@@ -260,7 +321,13 @@ class GeminiService {
 
         if (res.ok) {
           const data = await res.json();
-          const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
+          const parts: any[] = Array.isArray(data.candidates?.[0]?.content?.parts)
+            ? data.candidates[0].content.parts
+            : [];
+          const nonThought = parts.filter((p) => !p?.thought && typeof p?.text === 'string' && p.text.trim());
+          const text = nonThought.length > 0
+            ? nonThought.map((p) => p.text).join('\n')
+            : data.candidates?.[0]?.content?.parts?.[0]?.text;
           if (text) {
             this.inMemoryWorkingModel = model;
             return { text, modelUsed: model };

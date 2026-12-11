@@ -3,7 +3,8 @@ const STATIC_ASSETS = [
   '/',
   '/index.html',
   '/manifest.webmanifest',
-  '/Siegel_bunt.png'
+  '/Siegel_bunt.png',
+  '/heimi-mascot.png'
 ];
 
 self.addEventListener('install', (event) => {

@@ -56,6 +56,8 @@ const RequestModal = lazy(() => import('./components/RequestModal').then(m => ({
 const FileStorageDashboard = lazy(() => import('./components/storage/FileStorageDashboard').then(m => ({ default: m.FileStorageDashboard })));
 const SitzplanDashboard = lazy(() => import('./components/sitzplan/SitzplanDashboard').then(m => ({ default: m.SitzplanDashboard })));
 const HtmlWerkstattPage = lazy(() => import('./components/htmlwerkstatt/HtmlWerkstattPage').then(m => ({ default: m.HtmlWerkstattPage })));
+const FloatingHeimi = lazy(() => import('./components/assistant/FloatingHeimi').then(m => ({ default: m.FloatingHeimi })));
+import type { AssistantAction, AssistantMessage } from './types/assistantTypes';
 import { EmptyState } from './components/ui/empty-state';
 import { CardTilt } from './components/ui/card-tilt';
 import { AuroraBackground } from './components/ui/aurora-background';
@@ -284,6 +286,14 @@ export default function App() {
   // Fokus-Video preselected YouTube ID (e.g. from VideoWidget)
   const [preloadedFokusVideoId, setPreloadedFokusVideoId] = useState<string | undefined>(undefined);
 
+  // Volatile session-only chat state for Heimi (DSGVO: never persisted to localStorage or Firestore)
+  const [assistantMessages, setAssistantMessages] = useState<AssistantMessage[]>([]);
+
+  const handleLogout = useCallback(() => {
+    setAssistantMessages([]);
+    logout();
+  }, [logout]);
+
   // Favorites Hook with live Cloud & Cross-Device synchronization
   const { favorites, toggleFavorite, isFavorite, hasFavorites } = useFavorites(
     userPreferences?.favorites,
@@ -495,6 +505,114 @@ export default function App() {
   const favoriteApps = useMemo(() => {
     return combinedApps.filter((app) => favorites.includes(app.id));
   }, [combinedApps, favorites]);
+
+  // Execute validated 1-click actions suggested by Heimi
+  const handleAssistantAction = useCallback((action: AssistantAction) => {
+    const launchTelemetry = {
+      userId: currentUser?.id || (isGuest ? 'guest' : 'unbekannt'),
+      userName: currentUser ? formatTeacherName(currentUser) : isGuest ? 'Tafel-Gast' : 'Unbekannt',
+    };
+
+    switch (action.type) {
+      case 'open_view': {
+        handleViewModeChange(action.target);
+        break;
+      }
+      case 'prefill_kahoot': {
+        setPreloadedKahootMaterial({
+          topic: action.topic,
+          contextText: action.contextText,
+        });
+        setKahootSubView('dashboard');
+        applyViewModeChange('kahoot');
+        break;
+      }
+      case 'open_app': {
+        const targetApp = combinedApps.find((a) => a.id === action.appId);
+        if (!targetApp) break;
+        if (targetApp.url.startsWith('#')) {
+          const hashKey = targetApp.url.slice(1);
+          if (hashKey === 'handbuch') {
+            recordAppLaunch(targetApp.id, launchTelemetry);
+            setIsHandbookOpen(true);
+          } else if (
+            hashKey === 'tafel' ||
+            hashKey === 'menti' ||
+            hashKey === 'kahoot' ||
+            hashKey === 'oncoo' ||
+            hashKey === 'gruppen' ||
+            hashKey === 'sitzplan' ||
+            hashKey === 'fokus-video' ||
+            hashKey === 'ablage' ||
+            hashKey === 'html-werkstatt'
+          ) {
+            handleViewModeChange(hashKey);
+          }
+        } else {
+          recordAppLaunch(targetApp.id, launchTelemetry);
+          window.open(targetApp.url, '_blank', 'noopener,noreferrer');
+        }
+        break;
+      }
+      case 'open_qr': {
+        const targetApp = combinedApps.find((a) => a.id === action.appId);
+        if (targetApp) {
+          setActiveQrApp(targetApp);
+        }
+        break;
+      }
+      case 'filter_portal': {
+        if (action.category) {
+          setSelectedCategory(action.category);
+        }
+        if (action.searchQuery !== undefined) {
+          setSearchQuery(action.searchQuery);
+        }
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        break;
+      }
+      case 'open_modal': {
+        switch (action.modal) {
+          case 'quicktools':
+            setIsQuickToolsOpen(true);
+            break;
+          case 'tabletent':
+            setIsTableTentOpen(true);
+            break;
+          case 'handbook':
+            setIsHandbookOpen(true);
+            break;
+          case 'tour':
+            setIsOnboardingOpen(true);
+            break;
+          case 'gemini-settings':
+            setIsGeminiSettingsOpen(true);
+            break;
+          case 'add-link':
+            setIsAddCustomLinkOpen(true);
+            break;
+          case 'changelog':
+            setIsChangelogOpen(true);
+            break;
+          case 'requests':
+            setIsRequestModalOpen(true);
+            break;
+          case 'install-guide':
+            setIsInstallGuideOpen(true);
+            break;
+        }
+        break;
+      }
+      case 'open_external': {
+        const link = EXTERNAL_LINKS.find((l) => l.id === action.linkId);
+        if (link) {
+          recordAppLaunch(link.id, launchTelemetry);
+          window.open(link.url, '_blank', 'noopener,noreferrer');
+        }
+        break;
+      }
+    }
+  }, [combinedApps, currentUser, isGuest, handleViewModeChange, applyViewModeChange]);
 
   // Move App Order
   const handleMoveApp = (appId: string, direction: 'left' | 'right') => {
@@ -935,7 +1053,7 @@ export default function App() {
       
       {/* Sticky Header with ViewMode Segmented Switcher */}
       <Header
-        onLogout={logout}
+        onLogout={handleLogout}
         onOpenInstallGuide={() => setIsInstallGuideOpen(true)}
         onOpenQuickTools={() => setIsQuickToolsOpen(true)}
         onOpenTableTent={() => setIsTableTentOpen(true)}
@@ -1362,6 +1480,26 @@ export default function App() {
         }}
         onCancel={() => setPendingSmartboardTargetView(null)}
       />
+
+      {/* Schwebender KI-Assistent "Heimi" (nur im Mainbildschirm & nicht im Smartboard-/Gastmodus) */}
+      {!isSmartboardMode && !isGuest && (
+        <Suspense fallback={null}>
+          <FloatingHeimi
+            messages={assistantMessages}
+            setMessages={setAssistantMessages}
+            teacherName={currentUser ? formatTeacherName(currentUser) : undefined}
+            isAdmin={isAdmin}
+            viewMode={viewMode}
+            selectedCategory={selectedCategory}
+            searchQuery={searchQuery}
+            favoriteIds={favorites}
+            apps={combinedApps}
+            externalLinks={EXTERNAL_LINKS}
+            onExecuteAction={handleAssistantAction}
+            onOpenGeminiSettings={() => setIsGeminiSettingsOpen(true)}
+          />
+        </Suspense>
+      )}
 
       {/* PWA Service Worker Update Banner */}
       <SwUpdateBanner />
