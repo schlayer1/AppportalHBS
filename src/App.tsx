@@ -1487,7 +1487,6 @@ export default function App() {
           <FloatingHeimi
             messages={assistantMessages}
             setMessages={setAssistantMessages}
-            teacherName={currentUser ? formatTeacherName(currentUser) : undefined}
             isAdmin={isAdmin}
             viewMode={viewMode}
             selectedCategory={selectedCategory}

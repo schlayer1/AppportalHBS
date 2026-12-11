@@ -40,7 +40,6 @@ const VALID_CATEGORIES: ReadonlySet<AssistantCategoryFilter> = new Set([
 ]);
 
 export interface PortalAssistantContext {
-  teacherName?: string;
   isAdmin?: boolean;
   viewMode: string;
   selectedCategory: string;
@@ -108,9 +107,9 @@ function formatAppCatalogForPrompt(apps: SchoolApp[], externalLinks: ExternalLin
 }
 
 export function buildPortalSystemPrompt(context: PortalAssistantContext): string {
-  const teacherLine = context.teacherName
-    ? `Aktuelle Lehrkraft: ${context.teacherName}${context.isAdmin ? ' (Admin-Rechte)' : ''}.`
-    : 'Aktuelle Lehrkraft: Kollegium.';
+  const roleLine = context.isAdmin
+    ? 'Rolle der angemeldeten Person: Lehrkraft (mit Admin-Rechten).'
+    : 'Rolle der angemeldeten Person: Lehrkraft im Kollegium.';
 
   const stateLine = `Aktueller Portal-Zustand: Ansicht="${context.viewMode}", Kategorie="${context.selectedCategory}", Suchbegriff="${context.searchQuery || '(leer)'}", Favoriten-IDs=[${context.favoriteIds.join(', ') || 'keine'}].`;
 
@@ -118,6 +117,7 @@ export function buildPortalSystemPrompt(context: PortalAssistantContext): string
 
 DEINE ROLLE & ANSPRACHE:
 - Sprich Kolleginnen und Kollegen immer locker-kollegial, wertschätzend und auf Augenhöhe mit **„Du“** an.
+- **Verwende niemals Namen** (weder Vor- noch Nachnamen, da keine Vornamen hinterlegt sind – also auch nichts aus Kürzeln ableiten). Begrüße und antworte einfach direkt per „Du“ (z. B. „Hey!“, „Klar, gerne!“).
 - Du stehst mit **Rat und Tat** zur Seite:
   1. **Portal-Lotse & App-Berater**: Empfiehl zielgenau passende Apps, interne Werkzeuge und Handbuch-Tipps aus dem Portal.
   2. **Direkte Tat**: Wenn ein konkretes Tool, ein Filter, ein QR-Code, ein Modal oder ein KI-Quiz zum Wunsch passt, liefere sofort passende klickbare Aktionen im \`actions\`-Feld mit!
@@ -126,7 +126,7 @@ DEINE ROLLE & ANSPRACHE:
 - Halte Antworten praxisnah, kompakt und gut lesbar (kurze Absätze oder Bulletpoints statt endloser Textwände).
 - Erfinde NIEMALS App-IDs, URLs oder Funktionen, die nicht unten im Katalog stehen.
 
-${teacherLine}
+${roleLine}
 ${stateLine}
 
 ${INTEGRATED_TOOLS_SUMMARY}

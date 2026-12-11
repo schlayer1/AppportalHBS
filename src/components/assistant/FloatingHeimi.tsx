@@ -8,7 +8,6 @@ import { HeimiChatPanel } from './HeimiChatPanel';
 interface FloatingHeimiProps {
   messages: AssistantMessage[];
   setMessages: React.Dispatch<React.SetStateAction<AssistantMessage[]>>;
-  teacherName?: string;
   isAdmin?: boolean;
   viewMode: string;
   selectedCategory: string;
@@ -78,7 +77,6 @@ function loadSessionPosition(): OrbPosition | null {
 export const FloatingHeimi: React.FC<FloatingHeimiProps> = ({
   messages,
   setMessages,
-  teacherName,
   isAdmin,
   viewMode,
   selectedCategory,
@@ -262,7 +260,6 @@ export const FloatingHeimi: React.FC<FloatingHeimiProps> = ({
           history: historyBeforeTurn,
           userText: text,
           context: {
-            teacherName,
             isAdmin,
             viewMode,
             selectedCategory,
@@ -309,7 +306,6 @@ export const FloatingHeimi: React.FC<FloatingHeimiProps> = ({
       isThinking,
       messages,
       setMessages,
-      teacherName,
       isAdmin,
       viewMode,
       selectedCategory,
@@ -354,11 +350,6 @@ export const FloatingHeimi: React.FC<FloatingHeimiProps> = ({
     };
   }, [isExpandedWidth, viewport, position]);
 
-  const teacherFirstName = useMemo(() => {
-    if (!teacherName) return undefined;
-    return teacherName.trim();
-  }, [teacherName]);
-
   const orbOnRightSide = position.x + ORB_WIDTH / 2 > viewport.w / 2;
 
   return (
@@ -380,7 +371,6 @@ export const FloatingHeimi: React.FC<FloatingHeimiProps> = ({
             <HeimiChatPanel
               messages={messages}
               isThinking={isThinking}
-              teacherFirstName={teacherFirstName}
               isExpandedWidth={isExpandedWidth}
               onToggleExpandedWidth={() => setIsExpandedWidth((v) => !v)}
               hasCustomPosition={hasCustomPosition}
@@ -410,7 +400,6 @@ export const FloatingHeimi: React.FC<FloatingHeimiProps> = ({
             <HeimiChatPanel
               messages={messages}
               isThinking={isThinking}
-              teacherFirstName={teacherFirstName}
               isExpandedWidth={isExpandedWidth}
               onToggleExpandedWidth={() => setIsExpandedWidth((v) => !v)}
               hasCustomPosition={hasCustomPosition}

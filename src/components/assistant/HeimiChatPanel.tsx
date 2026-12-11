@@ -31,7 +31,6 @@ import { HeimiMarkdown } from './HeimiMarkdown';
 interface HeimiChatPanelProps {
   messages: AssistantMessage[];
   isThinking: boolean;
-  teacherFirstName?: string;
   isExpandedWidth: boolean;
   onToggleExpandedWidth: () => void;
   hasCustomPosition: boolean;
@@ -84,7 +83,6 @@ function getActionIcon(action: AssistantAction) {
 export const HeimiChatPanel: React.FC<HeimiChatPanelProps> = ({
   messages,
   isThinking,
-  teacherFirstName,
   isExpandedWidth,
   onToggleExpandedWidth,
   hasCustomPosition,
@@ -105,8 +103,20 @@ export const HeimiChatPanel: React.FC<HeimiChatPanelProps> = ({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const dictationRef = useRef<ActiveDictationSession | null>(null);
   const preDictationTextRef = useRef<string>('');
+  const dictationTokenRef = useRef<number>(0);
 
   const speechSupported = isSpeechRecognitionSupported();
+
+  const abortActiveDictation = () => {
+    dictationTokenRef.current += 1;
+    if (dictationRef.current) {
+      dictationRef.current.abort();
+      dictationRef.current = null;
+    }
+    preDictationTextRef.current = '';
+    setIsListening(false);
+    setIsTranscribing(false);
+  };
 
   // Auto-scroll to latest message or thinking indicator
   useEffect(() => {
@@ -124,6 +134,7 @@ export const HeimiChatPanel: React.FC<HeimiChatPanelProps> = ({
   // Abort active dictation on unmount
   useEffect(() => {
     return () => {
+      dictationTokenRef.current += 1;
       if (dictationRef.current) {
         dictationRef.current.abort();
         dictationRef.current = null;
@@ -143,6 +154,7 @@ export const HeimiChatPanel: React.FC<HeimiChatPanelProps> = ({
     if (e) e.preventDefault();
     const trimmed = input.trim();
     if (!trimmed || isThinking) return;
+    abortActiveDictation();
     setInput('');
     setMicError(null);
     onSendMessage(trimmed);
@@ -168,45 +180,64 @@ export const HeimiChatPanel: React.FC<HeimiChatPanelProps> = ({
   const handleToggleMic = async () => {
     setMicError(null);
     if (isListening && dictationRef.current) {
+      const token = dictationTokenRef.current;
+      const activeSession = dictationRef.current;
+      dictationRef.current = null;
       setIsListening(false);
       setIsTranscribing(true);
       try {
-        const finalTranscript = await dictationRef.current.stop();
-        dictationRef.current = null;
+        const finalTranscript = await activeSession.stop();
+        if (token !== dictationTokenRef.current) return;
         if (finalTranscript) {
           const base = preDictationTextRef.current;
           setInput(base ? `${base} ${finalTranscript}` : finalTranscript);
         }
       } catch (err: any) {
-        setMicError(err?.message || 'Spracheingabe konnte nicht abgeschlossen werden.');
+        if (token === dictationTokenRef.current) {
+          setMicError(err?.message || 'Spracheingabe konnte nicht abgeschlossen werden.');
+        }
       } finally {
-        setIsTranscribing(false);
-        textareaRef.current?.focus();
+        if (token === dictationTokenRef.current) {
+          preDictationTextRef.current = '';
+          setIsTranscribing(false);
+          textareaRef.current?.focus();
+        }
       }
       return;
     }
 
+    const token = ++dictationTokenRef.current;
     try {
       preDictationTextRef.current = input.trim();
       setIsListening(true);
       const session = await startDictationSession({
         language: 'de-DE',
         onInterimText: (interim) => {
+          if (token !== dictationTokenRef.current) return;
           const base = preDictationTextRef.current;
           setInput(base ? `${base} ${interim}` : interim);
         },
         onFinalText: (finalText) => {
+          if (token !== dictationTokenRef.current) return;
           const base = preDictationTextRef.current;
           setInput(base ? `${base} ${finalText}` : finalText);
         },
         onError: (msg) => {
-          setMicError(msg);
+          if (token === dictationTokenRef.current) {
+            setMicError(msg);
+          }
         },
       });
+      if (token !== dictationTokenRef.current) {
+        session.abort();
+        return;
+      }
       dictationRef.current = session;
     } catch {
-      setIsListening(false);
-      setMicError('Mikrofon konnte nicht gestartet werden.');
+      if (token === dictationTokenRef.current) {
+        setIsListening(false);
+        setMicError('Mikrofon konnte nicht gestartet werden.');
+      }
     }
   };
 
@@ -287,7 +318,12 @@ export const HeimiChatPanel: React.FC<HeimiChatPanelProps> = ({
           {messages.length > 0 && (
             <button
               type="button"
-              onClick={onClearChat}
+              onClick={() => {
+                abortActiveDictation();
+                setInput('');
+                setMicError(null);
+                onClearChat();
+              }}
               title="Neuen Chat starten (Verlauf leeren)"
               aria-label="Chat leeren"
               className="w-8 h-8 rounded-xl bg-white/10 hover:bg-rose-500/80 text-white/90 flex items-center justify-center transition-colors"
@@ -327,7 +363,7 @@ export const HeimiChatPanel: React.FC<HeimiChatPanelProps> = ({
             </div>
 
             <h3 className="text-base font-extrabold text-hbs-slate-dark">
-              {teacherFirstName ? `Hey ${teacherFirstName}! Ich bin Heimi.` : 'Hey! Ich bin Heimi.'}
+              Hey! Ich bin Heimi.
             </h3>
             <p className="text-xs text-hbs-slate-muted mt-1 max-w-[320px] leading-relaxed">
               Frag mich nach passenden Schul-Apps, Handbuch-Tipps oder Unterrichtsideen – ich kann Tools für dich auch direkt öffnen oder ein Kahoot-Quiz vorbereiten.
