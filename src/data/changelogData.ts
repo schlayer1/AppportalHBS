@@ -2,33 +2,10 @@ import { ChangelogRelease } from '../types/requestTypes';
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
   {
-    version: '3.15.0',
-    title: 'Globaler Login-Counter & Geräteübergreifende Tool-Auswertung im Admin-Cockpit',
-    date: '11. Dezember 2026',
-    isLatest: true,
-    highlight: 'Das HBS App-Portal erfasst Anmeldungen und Werkzeug-Starts ab sofort geräte- und nutzerübergreifend in Echtzeit über Firebase Firestore: Auf der Login-Seite erscheint die Gesamtzahl aller echten Portal-Logins (Kollegium & Admin), und im Adminbereich werden Login-Zahlen je Kollege sowie eine vollständige Auswertung („Wer nutzt welche Tools am meisten?“) inklusive Altdaten-Import angezeigt.',
-    items: [
-      {
-        id: 'cl-3150-1',
-        type: 'neu',
-        title: 'Globaler Login-Counter auf der Login-Seite & je Kollege im Adminbereich',
-        description: 'Der Footer der Startseite zeigt live alle bisherigen persönlichen Portal-Anmeldungen an. Im Admin-Panel unter „Kollegium & PINs“ zeigt die neue sortierbare Spalte „Logins“ zusätzlich die Login-Anzahl und den letzten Login-Zeitpunkt je Kollege; auch wiederkehrende Öffnungen bereits angemeldeter Geräte werden automatisch einmal pro Browser-/App-Sitzung mitgezählt.',
-        badge: 'Login-Counter'
-      },
-      {
-        id: 'cl-3150-2',
-        type: 'neu',
-        title: 'Geräte- & nutzerübergreifendes Tool-Ranking im Tab „Statistik & Analytics“',
-        description: 'Ersetzt die frühere rein lokale Browser-Zählung durch atomare Cloud-Zähler (hbs_appportal/portal_analytics): Das Admin-Cockpit zeigt gerankte Tools samt Top-Nutzern pro Werkzeug, eine durchsuchbare Kollegiums-Matrix sowie die Migration lokaler Geräte-Altdaten.',
-        badge: 'Admin-Auswertung'
-      }
-    ]
-  },
-  {
     version: '3.14.0',
     title: 'Neues Unterrichtswerkzeug: Fokus-Video (YouTube-Unterrichtsplayer mit Pause-Fragen & KI-Vorbereitung)',
     date: '10. Dezember 2026',
-    isLatest: false,
+    isLatest: true,
     highlight: 'Mit „Fokus-Video“ (#fokus-video in der Navigationsleiste und als Widget auf der Digitalen Tafel) bereiten Lehrkräfte YouTube-Erklärvideos gezielt und ablenkungsfrei für den Unterricht auf: inklusive Start-/Endzeit-Ausschnitt, Vorab-, Pause- und Abschlussimpulsen, Google-Gemini-KI-Vorschlägen auf Basis von Videokapiteln & Transkript sowie direkter QR-Freigabe für Schülerinnen und Schüler.',
     items: [
       {
