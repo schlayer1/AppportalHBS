@@ -103,6 +103,7 @@ const AuthContext = createContext<AuthContextType | null>(null);
 
 const AUTH_USER_KEY = 'hbs_current_portal_user_v1';
 const AUTH_GUEST_KEY = 'hbs_guest_portal_mode_v1';
+const SESSION_LOGIN_COUNTED_KEY = 'hbs_portal_session_login_counted_v1';
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [users, setUsers] = useState<PortalUser[]>(() => getCachedPortalData().users);
@@ -129,6 +130,34 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const latestStatistikRef = useRef<StatistikTeacherRaw[]>([]);
   const latestBaseUsersRef = useRef<PortalUser[]>(getCachedPortalData().users);
   const isSyncingBackRef = useRef<boolean>(false);
+  const sessionCountedUserRef = useRef<string | null>(null);
+
+  // Count returning portal visits once per browser/app session when restored from localStorage
+  useEffect(() => {
+    if (!currentUser) return;
+    try {
+      if (sessionStorage.getItem(SESSION_LOGIN_COUNTED_KEY) === currentUser.id) {
+        sessionCountedUserRef.current = currentUser.id;
+        return;
+      }
+      sessionStorage.setItem(SESSION_LOGIN_COUNTED_KEY, currentUser.id);
+    } catch {
+      if (sessionCountedUserRef.current === currentUser.id) return;
+    }
+
+    if (sessionCountedUserRef.current === currentUser.id) return;
+    sessionCountedUserRef.current = currentUser.id;
+
+    const isMasterAdmin = currentUser.id === 'master-admin';
+    void recordPortalLoginToCloud({
+      userId: currentUser.id,
+      userName: isMasterAdmin
+        ? 'Schulleitung / Admin'
+        : (formatTeacherName(currentUser) || currentUser.name),
+      role: isMasterAdmin ? 'admin' : currentUser.role,
+      loginType: isMasterAdmin ? 'admin' : 'teacher',
+    });
+  }, [currentUser]);
 
   // Sync currentUser cleanly when synced teacher list changes (gender, PIN, name, active)
   useEffect(() => {
@@ -285,6 +314,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         role: trimmedPin === MASTER_ADMIN_PIN ? 'admin' : user.role,
         lastLoginAt: Date.now()
       };
+      try {
+        sessionStorage.setItem(SESSION_LOGIN_COUNTED_KEY, updatedUser.id);
+      } catch {
+        // ignore sessionStorage errors
+      }
+      sessionCountedUserRef.current = updatedUser.id;
       setCurrentUser(updatedUser);
       setIsGuest(false);
       localStorage.setItem(AUTH_USER_KEY, JSON.stringify(updatedUser));
@@ -313,6 +348,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         createdAt: Date.now(),
         lastLoginAt: Date.now()
       };
+      try {
+        sessionStorage.setItem(SESSION_LOGIN_COUNTED_KEY, adminUser.id);
+      } catch {
+        // ignore sessionStorage errors
+      }
+      sessionCountedUserRef.current = adminUser.id;
       setCurrentUser(adminUser);
       setIsGuest(false);
       localStorage.setItem(AUTH_USER_KEY, JSON.stringify(adminUser));
@@ -345,6 +386,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Logout
   const logout = useCallback(() => {
+    sessionCountedUserRef.current = null;
     setCurrentUser(null);
     setIsGuest(false);
     localStorage.removeItem(AUTH_USER_KEY);
@@ -352,6 +394,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     localStorage.removeItem('hbs_portal_auth');
     localStorage.removeItem('hbs_portal_auth_timestamp');
     sessionStorage.removeItem('hbs_portal_auth');
+    try {
+      sessionStorage.removeItem(SESSION_LOGIN_COUNTED_KEY);
+    } catch {
+      // ignore sessionStorage errors
+    }
   }, []);
 
   // Admin: Save updated users list to cloud

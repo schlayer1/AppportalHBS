@@ -108,6 +108,10 @@ export function resolveToolDisplayInfo(
     return { id: canonicalId, title: `${extLink.title} (${extLink.subtitle.split(',')[0]})`, categoryLabel: 'Schulportal' };
   }
 
+  if (canonicalId === 'fokus-video') {
+    return { id: canonicalId, title: 'Fokus-Video', categoryLabel: 'Unterricht' };
+  }
+
   const customApp = customApps.find((c) => c.id === canonicalId);
   if (customApp) {
     return { id: canonicalId, title: customApp.title, categoryLabel: 'Eigener Link' };

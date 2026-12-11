@@ -2,10 +2,63 @@ import { ChangelogRelease } from '../types/requestTypes';
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
   {
+    version: '3.15.0',
+    title: 'Globaler Login-Counter & Geräteübergreifende Tool-Auswertung im Admin-Cockpit',
+    date: '11. Dezember 2026',
+    isLatest: true,
+    highlight: 'Das HBS App-Portal erfasst Anmeldungen und Werkzeug-Starts ab sofort geräte- und nutzerübergreifend in Echtzeit über Firebase Firestore: Auf der Login-Seite erscheint die Gesamtzahl aller echten Portal-Logins (Kollegium & Admin), und im Adminbereich werden Login-Zahlen je Kollege sowie eine vollständige Auswertung („Wer nutzt welche Tools am meisten?“) inklusive Altdaten-Import angezeigt.',
+    items: [
+      {
+        id: 'cl-3150-1',
+        type: 'neu',
+        title: 'Globaler Login-Counter auf der Login-Seite & je Kollege im Adminbereich',
+        description: 'Der Footer der Startseite zeigt live alle bisherigen persönlichen Portal-Anmeldungen an. Im Admin-Panel unter „Kollegium & PINs“ zeigt die neue sortierbare Spalte „Logins“ zusätzlich die Login-Anzahl und den letzten Login-Zeitpunkt je Kollege; auch wiederkehrende Öffnungen bereits angemeldeter Geräte werden automatisch einmal pro Browser-/App-Sitzung mitgezählt.',
+        badge: 'Login-Counter'
+      },
+      {
+        id: 'cl-3150-2',
+        type: 'neu',
+        title: 'Geräte- & nutzerübergreifendes Tool-Ranking im Tab „Statistik & Analytics“',
+        description: 'Ersetzt die frühere rein lokale Browser-Zählung durch atomare Cloud-Zähler (hbs_appportal/portal_analytics): Das Admin-Cockpit zeigt gerankte Tools samt Top-Nutzern pro Werkzeug, eine durchsuchbare Kollegiums-Matrix sowie die Migration lokaler Geräte-Altdaten.',
+        badge: 'Admin-Auswertung'
+      }
+    ]
+  },
+  {
+    version: '3.14.0',
+    title: 'Neues Unterrichtswerkzeug: Fokus-Video (YouTube-Unterrichtsplayer mit Pause-Fragen & KI-Vorbereitung)',
+    date: '10. Dezember 2026',
+    isLatest: false,
+    highlight: 'Mit „Fokus-Video“ (#fokus-video in der Navigationsleiste und als Widget auf der Digitalen Tafel) bereiten Lehrkräfte YouTube-Erklärvideos gezielt und ablenkungsfrei für den Unterricht auf: inklusive Start-/Endzeit-Ausschnitt, Vorab-, Pause- und Abschlussimpulsen, Google-Gemini-KI-Vorschlägen auf Basis von Videokapiteln & Transkript sowie direkter QR-Freigabe für Schülerinnen und Schüler.',
+    items: [
+      {
+        id: 'cl-3140-1',
+        type: 'neu',
+        title: 'Ablenkungsfreier Unterrichtsplayer mit Start-/End-Ausschnitt & Pause-Impulsen',
+        description: 'Spielt definierte Video-Ausschnitte im Clean-Screen-Modus mit wählbarer Geschwindigkeit (0,75× / 1× / 1,25×), optionalem Countdown und Untertiteln ab und stoppt automatisch an gesetzten Zeitmarken für Reflexions- und Arbeitsaufträge.',
+        badge: 'Fokus-Video Player'
+      },
+      {
+        id: 'cl-3140-2',
+        type: 'neu',
+        title: 'KI-Vorbereitung (Google Gemini) & YouTube-Suche direkt im Studio',
+        description: 'Analysiert Videobeschreibung, Kapitel und Transkript per Gemini-KI und schlägt automatisch passende Zeitfenster sowie didaktische Start-, Zwischen- und Abschlussfragen vor. Fertige Videos lassen sich in der Kollegiums-Cloud speichern und teilen.',
+        badge: 'Gemini KI & Cloud'
+      },
+      {
+        id: 'cl-3140-3',
+        type: 'neu',
+        title: 'Tafel-Widget, Schüler-QR-Code & Tischaufsteller-Integration',
+        description: 'Einbettbar als eigenes Widget in der Digitalen Tafel sowie über 6-stellige Freigabecodes (?fokusvideo=CODE) direkt per QR-Code und Tischaufsteller auf Schüler-iPads nutzbar.',
+        badge: 'Tafel & QR-Code'
+      }
+    ]
+  },
+  {
     version: '3.13.0',
     title: 'Neue Kollegiums-Werkbank: HBS Game Design Werkstatt (8-Stationen-Promptlabor)',
     date: '07. Dezember 2026',
-    isLatest: true,
+    isLatest: false,
     highlight: 'Die neue „HBS Game Design Werkstatt“ im HBS-Skyline-Design (https://gamedesign-hbs.vercel.app/) ergänzt das App-Portal unter „Lehrerzimmer & Kollegium“: Lehrkräfte entwickeln in 8 interaktiven Atelier-Stationen aus Lernziel, Material und Lernerlebnis einen strukturierten Start-Prompt für KI-gestütztes Lernspiel-Design nach dem ICAP-Modell.',
     items: [
       {
