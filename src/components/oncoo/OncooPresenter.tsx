@@ -32,7 +32,7 @@ import {
   OncooDuettPair
 } from '../../types/oncooTypes';
 import { useAuth } from '../../context/AuthContext';
-import { syncOncooLiveSession, subscribeToOncooSession, getOncooLiveSessionFromCloud } from '../../services/firebase';
+import { syncOncooLiveSession, subscribeToOncooSession, getOncooLiveSessionFromCloud, attachFirestoreReconnectWatchdog } from '../../services/firebase';
 
 interface OncooPresenterProps {
   session: OncooSession;
@@ -186,16 +186,23 @@ export const OncooPresenter: React.FC<OncooPresenterProps> = ({
       }
     };
 
-    const unsubscribe = subscribeToOncooSession(session.pinCode, handleRemoteSession);
+    const watchdog = attachFirestoreReconnectWatchdog({
+      fetchLatest: async () => {
+        const live = await getOncooLiveSessionFromCloud(session.pinCode);
+        if (live) handleRemoteSession(live);
+      },
+      intervalMs: 25_000,
+      staleThresholdMs: 24_000
+    });
 
-    const heartbeat = setInterval(async () => {
-      const live = await getOncooLiveSessionFromCloud(session.pinCode);
-      if (live) handleRemoteSession(live);
-    }, 2500);
+    const unsubscribe = subscribeToOncooSession(session.pinCode, (updatedSess) => {
+      watchdog.markSnapshotReceived();
+      handleRemoteSession(updatedSess);
+    });
 
     return () => {
       unsubscribe();
-      clearInterval(heartbeat);
+      watchdog.cleanup();
     };
   }, [session.pinCode]);
 

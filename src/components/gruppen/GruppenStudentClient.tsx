@@ -20,7 +20,6 @@ import {
   claimGruppenSlotInCloud,
   getGruppenLiveSessionFromCloud,
   subscribeToGruppenSession,
-  cleanupExpiredGruppenSessionsInCloud,
   GRUPPEN_TTL_MS
 } from '../../services/firebase';
 
@@ -184,10 +183,6 @@ export const GruppenStudentClient: React.FC<GruppenStudentClientProps> = ({ onCl
     } finally {
       setIsLoading(false);
     }
-  }, []);
-
-  useEffect(() => {
-    cleanupExpiredGruppenSessionsInCloud().catch(() => {});
   }, []);
 
   useEffect(() => {

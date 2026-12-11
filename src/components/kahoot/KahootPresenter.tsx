@@ -15,7 +15,7 @@ import {
   VolumeX
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
-import { syncKahootLiveSession, subscribeToKahootSession, getKahootLiveSessionFromCloud } from '../../services/firebase';
+import { syncKahootLiveSession, subscribeToKahootSession, getKahootLiveSessionFromCloud, attachFirestoreReconnectWatchdog } from '../../services/firebase';
 import { 
   KahootGame, 
   KahootQuestion, 
@@ -303,20 +303,24 @@ export const KahootPresenter: React.FC<KahootPresenterProps> = ({
       });
     };
 
+    const watchdog = attachFirestoreReconnectWatchdog({
+      fetchLatest: async () => {
+        const live = await getKahootLiveSessionFromCloud(sessionCode);
+        if (live) applyLiveSession(live);
+      },
+      intervalMs: 15_000,
+      staleThresholdMs: 14_000,
+      shouldPoll: () => stageRef.current === 'lobby' || stageRef.current === 'question'
+    });
+
     const unsubscribe = subscribeToKahootSession(sessionCode, (liveSess) => {
+      watchdog.markSnapshotReceived();
       if (liveSess) applyLiveSession(liveSess);
     });
 
-    const heartbeat = setInterval(async () => {
-      if (stageRef.current === 'lobby' || stageRef.current === 'question') {
-        const live = await getKahootLiveSessionFromCloud(sessionCode);
-        if (live) applyLiveSession(live);
-      }
-    }, 1000);
-
     return () => {
       unsubscribe();
-      clearInterval(heartbeat);
+      watchdog.cleanup();
     };
   }, [sessionCode]);
 

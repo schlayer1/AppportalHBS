@@ -19,7 +19,8 @@ import {
   subscribeToMentiSession, 
   getMentiLiveSessionFromCloud, 
   submitMentiVoteInCloud, 
-  submitMentiReactionInCloud 
+  submitMentiReactionInCloud,
+  attachFirestoreReconnectWatchdog
 } from '../../services/firebase';
 import { MentiLiveSession, MentiSlide } from '../../types/mentiTypes';
 import { MentiVoterResultsPanel } from './MentiVoterResultsPanel';
@@ -113,6 +114,15 @@ export const MentiStudentVoter: React.FC<MentiStudentVoterProps> = ({
   const [rankingOrder, setRankingOrder] = useState<string[]>([]);
 
   const broadcastRef = useRef<BroadcastChannel | null>(null);
+  const lastReactionAtRef = useRef<number>(0);
+  const sessionStatusRef = useRef<{ isSurveyMode: boolean; isClosed: boolean }>({
+    isSurveyMode: false,
+    isClosed: false
+  });
+  sessionStatusRef.current = {
+    isSurveyMode: Boolean(session?.isSurveyMode),
+    isClosed: Boolean(session?.isClosed || (session?.expiresAt && Date.now() > session.expiresAt))
+  };
 
   // Load fallback session from localStorage when pinCode is set
   useEffect(() => {
@@ -150,25 +160,31 @@ export const MentiStudentVoter: React.FC<MentiStudentVoterProps> = ({
     };
   }, [pinCode]);
 
-  // Listen to Firestore active Menti Session with active polling heartbeat
+  // Listen to Firestore active Menti Session with smart reconnect watchdog
   useEffect(() => {
     if (!pinCode) return;
+    const watchdog = attachFirestoreReconnectWatchdog({
+      fetchLatest: async () => {
+        const live = await getMentiLiveSessionFromCloud(pinCode);
+        if (live) {
+          setSession(live);
+        }
+      },
+      intervalMs: 25_000,
+      staleThresholdMs: 24_000,
+      shouldPoll: () => !sessionStatusRef.current.isSurveyMode && !sessionStatusRef.current.isClosed
+    });
+
     const unsubscribe = subscribeToMentiSession(pinCode, (sess) => {
+      watchdog.markSnapshotReceived();
       if (sess) {
         setSession(sess);
       }
     });
 
-    const heartbeat = setInterval(async () => {
-      const live = await getMentiLiveSessionFromCloud(pinCode);
-      if (live) {
-        setSession(live);
-      }
-    }, 2500);
-
     return () => {
       unsubscribe();
-      clearInterval(heartbeat);
+      watchdog.cleanup();
     };
   }, [pinCode]);
 
@@ -221,7 +237,11 @@ export const MentiStudentVoter: React.FC<MentiStudentVoterProps> = ({
     }
 
     if (session && pinCode) {
-      submitMentiReactionInCloud(pinCode, reaction);
+      const now = Date.now();
+      if (now - lastReactionAtRef.current >= 2500) {
+        lastReactionAtRef.current = now;
+        submitMentiReactionInCloud(pinCode, reaction);
+      }
     }
   };
 

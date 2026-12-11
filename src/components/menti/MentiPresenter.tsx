@@ -21,7 +21,7 @@ import {
   VolumeX
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
-import { syncMentiLiveSession, subscribeToMentiSession, getMentiLiveSessionFromCloud } from '../../services/firebase';
+import { syncMentiLiveSession, subscribeToMentiSession, getMentiLiveSessionFromCloud, attachFirestoreReconnectWatchdog } from '../../services/firebase';
 import { MentiPresentation, MentiSlide, MentiLiveSession, MentiLiveReaction } from '../../types/mentiTypes';
 import { useAuth } from '../../context/AuthContext';
 import { classroomAudio } from '../../utils/classroomAudio';
@@ -327,18 +327,23 @@ export const MentiPresenter: React.FC<MentiPresenterProps> = ({
       }
     };
 
+    const watchdog = attachFirestoreReconnectWatchdog({
+      fetchLatest: async () => {
+        const live = await getMentiLiveSessionFromCloud(sessionCode);
+        if (live) applySession(live);
+      },
+      intervalMs: 25_000,
+      staleThresholdMs: 24_000
+    });
+
     const unsubscribe = subscribeToMentiSession(sessionCode, (sess) => {
+      watchdog.markSnapshotReceived();
       if (sess) applySession(sess);
     });
 
-    const heartbeat = setInterval(async () => {
-      const live = await getMentiLiveSessionFromCloud(sessionCode);
-      if (live) applySession(live);
-    }, 2500);
-
     return () => {
       unsubscribe();
-      clearInterval(heartbeat);
+      watchdog.cleanup();
     };
   }, [sessionCode]);
 

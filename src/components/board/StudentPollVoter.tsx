@@ -1,7 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { CheckCircle2 } from 'lucide-react';
 import { doc, onSnapshot, setDoc, increment } from 'firebase/firestore';
-import { db, PORTAL_COLLECTION } from '../../services/firebase';
+import { db, PORTAL_COLLECTION, getQueryOrHashParam, resolveRoomScopedDocId } from '../../services/firebase';
 
 interface StudentPollVoterProps {
   onClose?: () => void;
@@ -17,6 +17,12 @@ export const StudentPollVoter: React.FC<StudentPollVoterProps> = () => {
     type: 'choice',
     active: true
   });
+
+  const pollDocId = useMemo(
+    () => resolveRoomScopedDocId(getQueryOrHashParam('poll'), 'poll', 'live_poll'),
+    []
+  );
+  const isLegacyPoll = pollDocId === 'live_poll';
 
   const [hasVoted, setHasVoted] = useState<boolean>(false);
   const [selectedOption, setSelectedOption] = useState<string | null>(null);
@@ -36,7 +42,7 @@ export const StudentPollVoter: React.FC<StudentPollVoterProps> = () => {
     };
 
     try {
-      const pollDocRef = doc(db, PORTAL_COLLECTION, 'live_poll');
+      const pollDocRef = doc(db, PORTAL_COLLECTION, pollDocId);
       const unsubscribe = onSnapshot(pollDocRef, (snap) => {
         if (!isActive) return;
         if (snap.exists()) {
@@ -49,8 +55,8 @@ export const StudentPollVoter: React.FC<StudentPollVoterProps> = () => {
               active: d.livePoll.active !== false
             });
           }
-        } else if (!unsubFallback) {
-          // Fallback check schools/HBS_portal (avoid stacking duplicate listeners)
+        } else if (isLegacyPoll && !unsubFallback) {
+          // Legacy fallback for ?poll=active links
           const schoolDocRef = doc(db!, 'schools', 'HBS_portal');
           unsubFallback = onSnapshot(schoolDocRef, (sSnap) => {
             if (!isActive) return;
@@ -77,7 +83,7 @@ export const StudentPollVoter: React.FC<StudentPollVoterProps> = () => {
       isActive = false;
       cleanupFallback();
     };
-  }, []);
+  }, [pollDocId, isLegacyPoll]);
 
   const handleVote = async (optionId: string) => {
     setIsSubmitting(true);
@@ -86,19 +92,13 @@ export const StudentPollVoter: React.FC<StudentPollVoterProps> = () => {
 
     if (db) {
       try {
-        const pollDocRef = doc(db, PORTAL_COLLECTION, 'live_poll');
+        const pollDocRef = doc(db, PORTAL_COLLECTION, pollDocId);
         await setDoc(pollDocRef, {
           livePoll: {
             votes: { [optionId]: increment(1) },
             lastVoteAt: Date.now()
           }
         }, { merge: true });
-
-        const schoolDocRef = doc(db, 'schools', 'HBS_portal');
-        await setDoc(schoolDocRef, {
-          [`livePoll.votes.${optionId}`]: increment(1),
-          'livePoll.lastVoteAt': Date.now()
-        }, { merge: true }).catch(() => {});
       } catch (err) {
         console.warn('Error saving vote to Firebase:', err);
       }

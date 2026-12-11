@@ -37,6 +37,7 @@ import {
   claimGruppenSlotInCloud,
   getGruppenLiveSessionFromCloud,
   cleanupExpiredGruppenSessionsInCloud,
+  attachFirestoreReconnectWatchdog,
   GRUPPEN_TTL_MS
 } from '../../services/firebase';
 import { useAuth } from '../../context/AuthContext';
@@ -148,20 +149,23 @@ export const GruppenDashboard: React.FC<GruppenDashboardProps> = ({
       });
     };
 
-    const unsub = subscribeToGruppenSession(session.pinCode, applyRemote);
+    const watchdog = attachFirestoreReconnectWatchdog({
+      fetchLatest: async () => {
+        const remote = await getGruppenLiveSessionFromCloud(session.pinCode);
+        if (remote) applyRemote(remote);
+      },
+      intervalMs: 25_000,
+      staleThresholdMs: 24_000
+    });
 
-    // Fallback polling every 3s in case mobile scan updated cloud while tab was backgrounded
-    const pollInterval = setInterval(() => {
-      if (!document.hidden) {
-        getGruppenLiveSessionFromCloud(session.pinCode)
-          .then(applyRemote)
-          .catch(() => {});
-      }
-    }, 3000);
+    const unsub = subscribeToGruppenSession(session.pinCode, (remote) => {
+      watchdog.markSnapshotReceived();
+      applyRemote(remote);
+    });
 
     return () => {
       unsub();
-      clearInterval(pollInterval);
+      watchdog.cleanup();
     };
   }, [session.pinCode]);
 

@@ -181,6 +181,31 @@ export const setCachedPortalData = (data: PortalCloudData) => {
   }
 };
 
+const mergePortalCloudData = (
+  data: Partial<PortalCloudData> | undefined | null,
+  localCache: PortalCloudData
+): PortalCloudData => ({
+  users: Array.isArray(data?.users) && data!.users.length > 0 ? data!.users : localCache.users,
+  preferences: data?.preferences || localCache.preferences || {},
+  boardTemplates: data?.boardTemplates || localCache.boardTemplates || [],
+  mentiPresentations:
+    Array.isArray(data?.mentiPresentations) && data!.mentiPresentations.length > 0
+      ? data!.mentiPresentations
+      : (localCache.mentiPresentations || DEFAULT_MENTI_TEMPLATES),
+  activeMentiSession: data?.activeMentiSession || localCache.activeMentiSession || null,
+  kahootGames:
+    Array.isArray(data?.kahootGames) && data!.kahootGames.length > 0
+      ? data!.kahootGames
+      : (localCache.kahootGames || DEFAULT_KAHOOT_GAMES),
+  activeKahootSession: data?.activeKahootSession || localCache.activeKahootSession || null,
+  oncooSessions:
+    Array.isArray(data?.oncooSessions) && data!.oncooSessions.length > 0
+      ? data!.oncooSessions
+      : (localCache.oncooSessions || DEFAULT_ONCOO_TEMPLATES),
+  activeOncooSession: data?.activeOncooSession || localCache.activeOncooSession || null,
+  updatedAt: data?.updatedAt || Date.now()
+});
+
 /**
  * Loads portal data from Firestore (or fallback cache)
  */
@@ -193,25 +218,7 @@ export const loadPortalDataFromCloud = async (): Promise<PortalCloudData> => {
     const snap = await getDoc(portalDocRef);
 
     if (snap.exists()) {
-      const data = snap.data() as PortalCloudData;
-      const merged: PortalCloudData = {
-        users: Array.isArray(data.users) && data.users.length > 0 ? data.users : localCache.users,
-        preferences: data.preferences || localCache.preferences || {},
-        boardTemplates: data.boardTemplates || localCache.boardTemplates || [],
-        mentiPresentations: Array.isArray(data.mentiPresentations) && data.mentiPresentations.length > 0 
-          ? data.mentiPresentations 
-          : (localCache.mentiPresentations || DEFAULT_MENTI_TEMPLATES),
-        activeMentiSession: data.activeMentiSession || localCache.activeMentiSession || null,
-        kahootGames: Array.isArray(data.kahootGames) && data.kahootGames.length > 0
-          ? data.kahootGames
-          : (localCache.kahootGames || DEFAULT_KAHOOT_GAMES),
-        activeKahootSession: data.activeKahootSession || localCache.activeKahootSession || null,
-        oncooSessions: Array.isArray(data.oncooSessions) && data.oncooSessions.length > 0
-          ? data.oncooSessions
-          : (localCache.oncooSessions || DEFAULT_ONCOO_TEMPLATES),
-        activeOncooSession: data.activeOncooSession || localCache.activeOncooSession || null,
-        updatedAt: data.updatedAt || Date.now()
-      };
+      const merged = mergePortalCloudData(snap.data() as PortalCloudData, localCache);
       setCachedPortalData(merged);
       return merged;
     } else {
@@ -238,26 +245,7 @@ export const subscribeToPortalData = (callback: (data: PortalCloudData) => void)
     const portalDocRef = doc(db, PORTAL_COLLECTION, PORTAL_DATA_DOC);
     const unsubscribe = onSnapshot(portalDocRef, (snap) => {
       if (snap.exists()) {
-        const data = snap.data() as PortalCloudData;
-        const localCache = getCachedPortalData();
-        const merged: PortalCloudData = {
-          users: Array.isArray(data.users) && data.users.length > 0 ? data.users : localCache.users,
-          preferences: data.preferences || localCache.preferences || {},
-          boardTemplates: data.boardTemplates || localCache.boardTemplates || [],
-          mentiPresentations: Array.isArray(data.mentiPresentations) && data.mentiPresentations.length > 0 
-            ? data.mentiPresentations 
-            : (localCache.mentiPresentations || DEFAULT_MENTI_TEMPLATES),
-          activeMentiSession: data.activeMentiSession || localCache.activeMentiSession || null,
-          kahootGames: Array.isArray(data.kahootGames) && data.kahootGames.length > 0
-            ? data.kahootGames
-            : (localCache.kahootGames || DEFAULT_KAHOOT_GAMES),
-          activeKahootSession: data.activeKahootSession || localCache.activeKahootSession || null,
-          oncooSessions: Array.isArray(data.oncooSessions) && data.oncooSessions.length > 0
-            ? data.oncooSessions
-            : (localCache.oncooSessions || DEFAULT_ONCOO_TEMPLATES),
-          activeOncooSession: data.activeOncooSession || localCache.activeOncooSession || null,
-          updatedAt: data.updatedAt || Date.now()
-        };
+        const merged = mergePortalCloudData(snap.data() as PortalCloudData, getCachedPortalData());
         setCachedPortalData(merged);
         callback(merged);
       }
@@ -287,6 +275,56 @@ export const savePortalDataToCloud = async (data: PortalCloudData): Promise<bool
   } catch (err) {
     console.warn("Firestore save error:", err);
     return false;
+  }
+};
+
+/**
+ * Atomically reads and patches only the affected top-level fields of `portal_data`
+ * using a Firestore transaction so concurrent teacher saves never overwrite each other.
+ */
+export const updatePortalDataTransactionally = async (
+  updater: (current: PortalCloudData) => Partial<PortalCloudData> | null
+): Promise<PortalCloudData> => {
+  const localCache = getCachedPortalData();
+  if (!db) {
+    const patch = updater(localCache);
+    if (!patch) return localCache;
+    const nextLocal = sanitizeForFirestore({ ...localCache, ...patch, updatedAt: Date.now() });
+    setCachedPortalData(nextLocal);
+    return nextLocal;
+  }
+
+  const portalDocRef = doc(db, PORTAL_COLLECTION, PORTAL_DATA_DOC);
+  try {
+    const result = await runTransaction(db, async (tx) => {
+      const snap = await tx.get(portalDocRef);
+      const current = snap.exists()
+        ? mergePortalCloudData(snap.data() as PortalCloudData, localCache)
+        : localCache;
+
+      const patch = updater(current);
+      if (!patch) {
+        return current;
+      }
+
+      const now = Date.now();
+      const sanitizedPatch = sanitizeForFirestore({ ...patch, updatedAt: now });
+      if (snap.exists()) {
+        tx.set(portalDocRef, sanitizedPatch, { merge: true });
+      } else {
+        tx.set(portalDocRef, sanitizeForFirestore({ ...current, ...sanitizedPatch }), { merge: true });
+      }
+      return sanitizeForFirestore({ ...current, ...sanitizedPatch });
+    });
+    setCachedPortalData(result);
+    return result;
+  } catch (err) {
+    console.warn("Transactional portal_data update failed, using fallback:", err);
+    const patch = updater(localCache);
+    if (!patch) return localCache;
+    const fallbackNext = sanitizeForFirestore({ ...localCache, ...patch, updatedAt: Date.now() });
+    await savePortalDataToCloud(fallbackNext);
+    return fallbackNext;
   }
 };
 
@@ -814,9 +852,107 @@ export const sanitizeForFirestore = <T>(data: T): T => {
   return JSON.parse(JSON.stringify(data));
 };
 
+const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+export const generateShortRoomCode = (length = 6): string => {
+  let out = '';
+  for (let i = 0; i < length; i++) {
+    out += ROOM_CODE_ALPHABET.charAt(Math.floor(Math.random() * ROOM_CODE_ALPHABET.length));
+  }
+  return out;
+};
+
+export const getQueryOrHashParam = (paramName: string): string | null => {
+  if (typeof window === 'undefined') return null;
+  const searchVal = new URLSearchParams(window.location.search).get(paramName);
+  if (searchVal) return searchVal.trim();
+  const hash = window.location.hash || '';
+  if (!hash) return null;
+  const queryStart = hash.indexOf('?');
+  const hashQuery = queryStart >= 0 ? hash.slice(queryStart + 1) : hash.replace(/^#\/?/, '');
+  const hashVal = new URLSearchParams(hashQuery).get(paramName);
+  return hashVal ? hashVal.trim() : null;
+};
+
+export const resolveRoomScopedDocId = (
+  rawParam: string | null,
+  prefix: 'poll' | 'board',
+  legacyDocId: string
+): string => {
+  const clean = (rawParam || '').trim().toUpperCase();
+  if (clean && clean !== 'ACTIVE' && /^[A-Z0-9]{4,12}$/.test(clean)) {
+    return `${prefix}_${clean}`;
+  }
+  return legacyDocId;
+};
+
 /**
- * Syncs the active Kahoot live session to Firestore.
- * Writes to dedicated document and mirrors to schools/HBS_portal.
+ * Keeps live classroom views resilient after iPad screen locks or Wi-Fi drops
+ * via visibilitychange/online listeners and a gentle stale-snapshot watchdog
+ * instead of aggressive continuous polling.
+ */
+export const attachFirestoreReconnectWatchdog = (options: {
+  fetchLatest: () => Promise<void> | void;
+  intervalMs: number;
+  staleThresholdMs: number;
+  shouldPoll?: () => boolean;
+}): { markSnapshotReceived: () => void; cleanup: () => void } => {
+  let lastSnapshotAt = Date.now();
+  let inFlight = false;
+
+  const runRefresh = () => {
+    if (inFlight) return;
+    if (options.shouldPoll && !options.shouldPoll()) return;
+    inFlight = true;
+    Promise.resolve(options.fetchLatest())
+      .catch(() => {})
+      .finally(() => {
+        inFlight = false;
+      });
+  };
+
+  const handleVisibility = () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      runRefresh();
+    }
+  };
+
+  const handleOnline = () => {
+    runRefresh();
+  };
+
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', handleVisibility);
+  }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('online', handleOnline);
+  }
+
+  const intervalId = setInterval(() => {
+    if (typeof document !== 'undefined' && document.hidden) return;
+    if (Date.now() - lastSnapshotAt >= options.staleThresholdMs) {
+      runRefresh();
+    }
+  }, options.intervalMs);
+
+  return {
+    markSnapshotReceived: () => {
+      lastSnapshotAt = Date.now();
+    },
+    cleanup: () => {
+      clearInterval(intervalId);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibility);
+      }
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('online', handleOnline);
+      }
+    }
+  };
+};
+
+/**
+ * Syncs the active Kahoot live session to Firestore (`hbs_appportal/kahoot_<PIN>`).
  */
 export const syncKahootLiveSession = async (
   session: Partial<KahootLiveSession> & { sessionCode: string }
@@ -837,10 +973,6 @@ export const syncKahootLiveSession = async (
     }
 
     await setDoc(sessionDocRef, dataToWrite, { merge: true });
-
-    // Mirror to schools/HBS_portal with setDoc (never crashes if doc is missing)
-    const schoolDocRef = doc(db, 'schools', 'HBS_portal');
-    await setDoc(schoolDocRef, sanitizeForFirestore({ activeKahootSession: dataToWrite }), { merge: true }).catch(() => {});
   } catch (err) {
     console.warn("Kahoot sync to cloud warning:", err);
   }
@@ -936,17 +1068,6 @@ export const joinKahootSessionInCloud = async (
         { merge: true }
       );
     });
-
-    // Mirror participant profile to schools/HBS_portal without overwriting presenter stage/index
-    const schoolDocRef = doc(db, 'schools', 'HBS_portal');
-    await setDoc(schoolDocRef, sanitizeForFirestore({
-      activeKahootSession: {
-        sessionCode: cleanCode,
-        playerProfiles: {
-          [cleanParticipant.id]: cleanParticipant
-        }
-      }
-    }), { merge: true }).catch(() => {});
 
     return true;
   } catch (err) {
@@ -1063,15 +1184,6 @@ export const syncMentiLiveSession = async (
     }
     const dataToWrite = sanitizeForFirestore(payloadObj);
     await setDoc(sessionDocRef, dataToWrite, { merge: true });
-
-    // Mirror to schools/HBS_portal & portal_data if live session
-    if (!session.isSurveyMode) {
-      const schoolDocRef = doc(db, 'schools', 'HBS_portal');
-      await setDoc(schoolDocRef, { activeMentiSession: dataToWrite }, { merge: true }).catch(() => {});
-
-      const portalDocRef = doc(db, PORTAL_COLLECTION, PORTAL_DATA_DOC);
-      await setDoc(portalDocRef, { activeMentiSession: dataToWrite }, { merge: true }).catch(() => {});
-    }
   } catch (err) {
     console.warn("Menti sync to cloud warning:", err);
   }
@@ -1105,12 +1217,6 @@ export const resetMentiSessionResponsesInCloud = async (sessionCode: string): Pr
       participantsCount: 0,
       updatedAt: Date.now()
     }, { merge: true });
-
-    const schoolDocRef = doc(db, 'schools', 'HBS_portal');
-    await setDoc(schoolDocRef, {
-      'activeMentiSession.responses': {},
-      'activeMentiSession.participantsCount': 0
-    }, { merge: true }).catch(() => {});
   } catch (err) {
     console.warn("Error resetting Menti session responses in cloud:", err);
   }
@@ -1162,14 +1268,15 @@ export const subscribeToMentiSession = (
 ): (() => void) => {
   if (!db || !sessionCode) return () => {};
   try {
-    const sessionDocRef = doc(db, PORTAL_COLLECTION, `menti_${sessionCode}`);
+    const cleanCode = sessionCode.replace(/\s+/g, '');
+    const sessionDocRef = doc(db, PORTAL_COLLECTION, `menti_${cleanCode}`);
     const unsubscribe = onSnapshot(sessionDocRef, (snap) => {
       if (snap.exists()) {
         callback(snap.data() as MentiLiveSession);
       } else {
         const schoolDocRef = doc(db!, 'schools', 'HBS_portal');
         getDoc(schoolDocRef).then((sSnap) => {
-          if (sSnap.exists() && sSnap.data().activeMentiSession?.sessionCode === sessionCode) {
+          if (sSnap.exists() && sSnap.data().activeMentiSession?.sessionCode === cleanCode) {
             callback(sSnap.data().activeMentiSession as MentiLiveSession);
           } else {
             callback(null);
@@ -1199,9 +1306,6 @@ export const submitMentiVoteInCloud = async (
   try {
     const cleanCode = (sessionCode || '').replace(/\s+/g, '');
     const sessionDocRef = doc(db, PORTAL_COLLECTION, `menti_${cleanCode}`);
-
-    let updatedResponses: Record<string, any> | null = null;
-    let updatedCount = 0;
 
     await runTransaction(db, async (tx) => {
       const snap = await tx.get(sessionDocRef);
@@ -1278,8 +1382,7 @@ export const submitMentiVoteInCloud = async (
       }
 
       const shouldIncrement = payload.incrementParticipant !== false;
-      updatedCount = shouldIncrement ? (data.participantsCount || 0) + 1 : (data.participantsCount || 0);
-      updatedResponses = responses;
+      const updatedCount = shouldIncrement ? (data.participantsCount || 0) + 1 : (data.participantsCount || 0);
 
       tx.set(
         sessionDocRef,
@@ -1291,14 +1394,6 @@ export const submitMentiVoteInCloud = async (
         { merge: true }
       );
     });
-
-    if (updatedResponses) {
-      const schoolDocRef = doc(db, 'schools', 'HBS_portal');
-      await setDoc(schoolDocRef, sanitizeForFirestore({
-        'activeMentiSession.responses': updatedResponses,
-        'activeMentiSession.participantsCount': updatedCount
-      }), { merge: true }).catch(() => {});
-    }
   } catch (err) {
     console.warn("Error submitting Menti vote in cloud:", err);
   }
@@ -1313,16 +1408,12 @@ export const submitMentiReactionInCloud = async (
 ): Promise<void> => {
   if (!db || !sessionCode) return;
   try {
-    const sessionDocRef = doc(db, PORTAL_COLLECTION, `menti_${sessionCode}`);
+    const cleanCode = (sessionCode || '').replace(/\s+/g, '');
+    const sessionDocRef = doc(db, PORTAL_COLLECTION, `menti_${cleanCode}`);
     await setDoc(sessionDocRef, {
       recentReactions: arrayUnion(reaction),
       updatedAt: Date.now()
     }, { merge: true });
-
-    const schoolDocRef = doc(db, 'schools', 'HBS_portal');
-    await setDoc(schoolDocRef, {
-      'activeMentiSession.recentReactions': arrayUnion(reaction)
-    }, { merge: true }).catch(() => {});
   } catch (err) {
     console.warn("Reaction error:", err);
   }
@@ -1338,14 +1429,6 @@ export const syncOncooLiveSession = async (session: OncooSession): Promise<void>
     const sessionDocRef = doc(db, PORTAL_COLLECTION, `oncoo_${cleanPin}`);
     const dataToWrite = sanitizeForFirestore({ ...session, pinCode: cleanPin, updatedAt: Date.now() });
     await setDoc(sessionDocRef, dataToWrite, { merge: true });
-
-    // Mirror to portal_data
-    const portalDocRef = doc(db, PORTAL_COLLECTION, PORTAL_DATA_DOC);
-    await setDoc(portalDocRef, { activeOncooSession: dataToWrite }, { merge: true }).catch(() => {});
-
-    // Mirror to schoolDocRef
-    const schoolDocRef = doc(db, 'schools', 'HBS_portal');
-    await setDoc(schoolDocRef, { activeOncooSession: dataToWrite }, { merge: true }).catch(() => {});
   } catch (err) {
     console.warn("Oncoo sync to cloud warning:", err);
   }
@@ -1416,6 +1499,7 @@ export const subscribeToOncooSession = (
 
 /**
  * Student submits an action in Oncoo (card, target rating, help, tandem report, placemat note).
+ * Uses Firestore runTransaction so concurrent student submissions never overwrite each other.
  */
 export const submitOncooActionInCloud = async (
   pinCode: string,
@@ -1434,15 +1518,22 @@ export const submitOncooActionInCloud = async (
   try {
     const cleanPin = (pinCode || '').replace(/\s+/g, '');
     const sessionDocRef = doc(db, PORTAL_COLLECTION, `oncoo_${cleanPin}`);
-    const snap = await getDoc(sessionDocRef);
-    if (snap.exists()) {
+
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(sessionDocRef);
+      if (!snap.exists()) return;
+
       const sess = snap.data() as OncooSession;
+      const patch: Record<string, any> = {};
 
       // 1. Kartenabfrage
       if (payload.card && sess.toolType === 'kartenabfrage' && sess.kartenabfrage) {
         const existing = sess.kartenabfrage.cards || [];
         if (!existing.some(c => c.id === payload.card!.id)) {
-          sess.kartenabfrage.cards = [payload.card, ...existing];
+          patch.kartenabfrage = {
+            ...sess.kartenabfrage,
+            cards: [payload.card, ...existing]
+          };
         }
       }
 
@@ -1456,7 +1547,10 @@ export const submitOncooActionInCloud = async (
         };
         const existingVotes = sess.zielscheibe.votes || [];
         if (!existingVotes.some(v => v.id === voteToPush.id)) {
-          sess.zielscheibe.votes = [...existingVotes, voteToPush];
+          patch.zielscheibe = {
+            ...sess.zielscheibe,
+            votes: [...existingVotes, voteToPush]
+          };
         }
       }
 
@@ -1464,7 +1558,10 @@ export const submitOncooActionInCloud = async (
       if (payload.helpItem && sess.toolType === 'helfersystem' && sess.helfersystem) {
         const existingItems = sess.helfersystem.items || [];
         if (!existingItems.some((i: OncooHelpItem) => i.id === payload.helpItem!.id)) {
-          sess.helfersystem.items = [payload.helpItem, ...existingItems];
+          patch.helfersystem = {
+            ...sess.helfersystem,
+            items: [payload.helpItem, ...existingItems]
+          };
         }
       }
 
@@ -1487,10 +1584,16 @@ export const submitOncooActionInCloud = async (
               pairedAt: Date.now(),
               phase: sess.lerntempoduett.currentPhase || 2
             };
-            sess.lerntempoduett.waitingQueue = remainingQueue;
-            sess.lerntempoduett.pairs = [...currentPairs, newPair];
+            patch.lerntempoduett = {
+              ...sess.lerntempoduett,
+              waitingQueue: remainingQueue,
+              pairs: [...currentPairs, newPair]
+            };
           } else {
-            sess.lerntempoduett.waitingQueue = [...currentQueue, sName];
+            patch.lerntempoduett = {
+              ...sess.lerntempoduett,
+              waitingQueue: [...currentQueue, sName]
+            };
           }
         }
       }
@@ -1513,32 +1616,37 @@ export const submitOncooActionInCloud = async (
               }
             };
           });
-          sess.placemat.groups = groups;
+          patch.placemat = {
+            ...sess.placemat,
+            groups
+          };
         }
       }
 
       // 5b. Placemat Consensus Update
       if (payload.placematConsensusUpdate && sess.toolType === 'placemat' && sess.placemat) {
         const { groupIndex, consensus } = payload.placematConsensusUpdate;
-        if (sess.placemat.groups && sess.placemat.groups[groupIndex]) {
-          sess.placemat.groups = sess.placemat.groups.map((grp, gIdx) => {
+        const basePlacemat = patch.placemat || sess.placemat;
+        if (basePlacemat.groups && basePlacemat.groups[groupIndex]) {
+          const groups = basePlacemat.groups.map((grp: any, gIdx: number) => {
             if (gIdx !== groupIndex) return grp;
             return {
               ...grp,
               consensus: typeof consensus === 'string' ? consensus : ''
             };
           });
+          patch.placemat = {
+            ...basePlacemat,
+            groups
+          };
         }
       }
 
-      sess.updatedAt = Date.now();
-      const sanitized = sanitizeForFirestore(sess);
-      await setDoc(sessionDocRef, sanitized, { merge: true });
+      if (Object.keys(patch).length === 0) return;
 
-      // Mirror to portal_data
-      const portalDocRef = doc(db, PORTAL_COLLECTION, PORTAL_DATA_DOC);
-      await setDoc(portalDocRef, { activeOncooSession: sanitized }, { merge: true }).catch(() => {});
-    }
+      patch.updatedAt = Date.now();
+      tx.set(sessionDocRef, sanitizeForFirestore(patch), { merge: true });
+    });
   } catch (err) {
     console.warn("Error submitting Oncoo action in cloud:", err);
   }
@@ -1642,11 +1750,15 @@ const purgeGruppenDocInCloud = async (docId: string, cleanPin: string): Promise<
   }
 };
 
+const GRUPPEN_CLEANUP_LAST_RUN_KEY = 'hbs_gruppen_cloud_cleanup_last_run';
+const GRUPPEN_CLOUD_CLEANUP_INTERVAL_MS = 24 * 60 * 60 * 1000;
+
 /**
  * Automatically scans and removes all Gruppen sessions in `localStorage` and `Firestore`
  * that are older than 2 days (48 hours) so the database never accumulates stale rounds.
+ * The Firestore collection scan is throttled to at most once every 24h per browser unless forced.
  */
-export const cleanupExpiredGruppenSessionsInCloud = async (): Promise<number> => {
+export const cleanupExpiredGruppenSessionsInCloud = async (forceCloudScan = false): Promise<number> => {
   let cleanedCount = 0;
 
   // 1. Clean local browser cache
@@ -1675,9 +1787,25 @@ export const cleanupExpiredGruppenSessionsInCloud = async (): Promise<number> =>
     // ignore localStorage errors
   }
 
-  // 2. Clean Firestore collection `hbs_appportal`
+  // 2. Clean Firestore collection `hbs_appportal` (throttled to max 1x / 24h per browser)
   if (!db) return cleanedCount;
+  if (!forceCloudScan) {
+    try {
+      const lastRun = Number(localStorage.getItem(GRUPPEN_CLEANUP_LAST_RUN_KEY) || 0);
+      if (lastRun && Date.now() - lastRun < GRUPPEN_CLOUD_CLEANUP_INTERVAL_MS) {
+        return cleanedCount;
+      }
+    } catch {
+      // ignore storage read errors
+    }
+  }
+
   try {
+    try {
+      localStorage.setItem(GRUPPEN_CLEANUP_LAST_RUN_KEY, String(Date.now()));
+    } catch {
+      // ignore storage write errors
+    }
     const colRef = collection(db, PORTAL_COLLECTION);
     const snap = await getDocs(colRef);
     const purgePromises: Promise<void>[] = [];

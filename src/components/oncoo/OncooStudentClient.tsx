@@ -19,7 +19,7 @@ import {
   OncooTargetVote, 
   OncooHelpItem 
 } from '../../types/oncooTypes';
-import { getCachedPortalData, subscribeToOncooSession, submitOncooActionInCloud, getOncooLiveSessionFromCloud } from '../../services/firebase';
+import { getCachedPortalData, subscribeToOncooSession, submitOncooActionInCloud, getOncooLiveSessionFromCloud, attachFirestoreReconnectWatchdog } from '../../services/firebase';
 
 interface OncooStudentClientProps {
   initialCode?: string;
@@ -154,19 +154,25 @@ export const OncooStudentClient: React.FC<OncooStudentClientProps> = ({
       }
     };
 
-    // 3. Connect to Firestore
-    const unsub = subscribeToOncooSession(cleanPin, applySession);
+    // 3. Connect to Firestore with smart reconnect watchdog
+    const watchdog = attachFirestoreReconnectWatchdog({
+      fetchLatest: async () => {
+        const live = await getOncooLiveSessionFromCloud(cleanPin);
+        if (live) applySession(live);
+      },
+      intervalMs: 25_000,
+      staleThresholdMs: 24_000
+    });
+
+    const unsub = subscribeToOncooSession(cleanPin, (sess) => {
+      watchdog.markSnapshotReceived();
+      applySession(sess);
+    });
 
     // Initial fetch
     getOncooLiveSessionFromCloud(cleanPin).then(live => {
       if (live) applySession(live);
     });
-
-    // 2.5s polling heartbeat
-    const heartbeat = setInterval(async () => {
-      const live = await getOncooLiveSessionFromCloud(cleanPin);
-      if (live) applySession(live);
-    }, 2500);
 
     // Timeout: if still not joined after 6 seconds, show not found
     const timeout = setTimeout(() => {
@@ -200,7 +206,7 @@ export const OncooStudentClient: React.FC<OncooStudentClientProps> = ({
 
     return () => {
       unsub();
-      clearInterval(heartbeat);
+      watchdog.cleanup();
       clearTimeout(timeout);
       if (broadcastRef.current) {
         broadcastRef.current.close();

@@ -14,7 +14,7 @@ import {
 
 const FOLDERS_COLLECTION = 'hbs_storage_folders';
 const FILES_COLLECTION = 'hbs_storage_files';
-const CACHE_TTL_MS = 60_000;
+const CACHE_TTL_MS = 600_000;
 
 let inMemoryCache: {
   loadedAt: number;

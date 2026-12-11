@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { 
   FileText, 
   ExternalLink, 
@@ -12,7 +12,7 @@ import {
   ZoomIn
 } from 'lucide-react';
 import { doc, onSnapshot } from 'firebase/firestore';
-import { db, PORTAL_COLLECTION } from '../../services/firebase';
+import { db, PORTAL_COLLECTION, getQueryOrHashParam, resolveRoomScopedDocId } from '../../services/firebase';
 import { PORTAL_CONFIG } from '../../config/apps';
 
 interface SharedBoardData {
@@ -33,6 +33,14 @@ interface StudentBoardViewerProps {
 }
 
 export const StudentBoardViewer: React.FC<StudentBoardViewerProps> = ({ onClose }) => {
+  const rawBoardParam = useMemo(() => getQueryOrHashParam('boardShare'), []);
+  const boardDocId = useMemo(
+    () => resolveRoomScopedDocId(rawBoardParam, 'board', 'shared_board'),
+    [rawBoardParam]
+  );
+  const isLegacyBoard = boardDocId === 'shared_board';
+  const boardCode = !isLegacyBoard ? boardDocId.replace(/^board_/, '') : '';
+
   const [boardData, setBoardData] = useState<SharedBoardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [checkedTasks, setCheckedTasks] = useState<Record<string, boolean>>({});
@@ -52,7 +60,7 @@ export const StudentBoardViewer: React.FC<StudentBoardViewerProps> = ({ onClose 
     // 1. Try to load from Firestore live stream
     if (db) {
       try {
-        const portalDocRef = doc(db, PORTAL_COLLECTION, 'shared_board');
+        const portalDocRef = doc(db, PORTAL_COLLECTION, boardDocId);
         const unsubscribe = onSnapshot(portalDocRef, (snap) => {
           if (!isActive) return;
           if (snap.exists()) {
@@ -64,8 +72,8 @@ export const StudentBoardViewer: React.FC<StudentBoardViewerProps> = ({ onClose 
               return;
             }
           }
-          // Fallback check schools/HBS_portal (avoid stacking duplicate listeners)
-          if (!unsubFallback) {
+          // Legacy fallback for ?boardShare=active links
+          if (isLegacyBoard && !unsubFallback) {
             const schoolDocRef = doc(db!, 'schools', 'HBS_portal');
             unsubFallback = onSnapshot(schoolDocRef, (sSnap) => {
               if (!isActive) return;
@@ -76,6 +84,8 @@ export const StudentBoardViewer: React.FC<StudentBoardViewerProps> = ({ onClose 
               }
               loadFromLocalCache();
             });
+          } else if (!isLegacyBoard) {
+            loadFromLocalCache();
           }
         });
         return () => {
@@ -94,19 +104,22 @@ export const StudentBoardViewer: React.FC<StudentBoardViewerProps> = ({ onClose 
       isActive = false;
       cleanupFallback();
     };
-  }, []);
+  }, [boardDocId, isLegacyBoard]);
 
   const loadFromLocalCache = () => {
     try {
-      const cached = localStorage.getItem('hbs_live_shared_board');
+      const cached =
+        (boardCode ? localStorage.getItem(`hbs_live_shared_board_${boardCode}`) : null) ||
+        localStorage.getItem('hbs_live_shared_board');
       if (cached) {
         setBoardData(JSON.parse(cached));
       } else {
         // Fallback default from URL search params if present
-        const params = new URLSearchParams(window.location.search);
-        const titleParam = params.get('boardShare');
+        const titleParam = rawBoardParam;
         setBoardData({
-          title: titleParam && titleParam !== 'active' ? decodeURIComponent(titleParam) : 'Aktuelles Tafelbild',
+          title: titleParam && titleParam !== 'active' && !/^[A-Z0-9]{4,12}$/i.test(titleParam)
+            ? decodeURIComponent(titleParam)
+            : 'Aktuelles Tafelbild',
           teacherName: 'Fachlehrer',
           targetDate: new Date().toLocaleDateString('de-DE'),
           notes: ['Die Inhalte dieses Tafelbildes wurden für deine Klasse freigegeben.'],

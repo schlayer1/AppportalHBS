@@ -17,7 +17,7 @@ import {
 import { PORTAL_CONFIG } from '../config/apps';
 import { useAuth } from '../context/AuthContext';
 import { formatTeacherName } from '../types/user';
-import { getCurrentSchoolYear, subscribeToPortalAnalytics } from '../services/firebase';
+import { getCurrentSchoolYear, getCachedPortalAnalytics, loadPortalAnalyticsFromCloud } from '../services/firebase';
 import { EMPTY_PORTAL_ANALYTICS } from '../types/analyticsTypes';
 
 interface PasswordGateProps {
@@ -48,14 +48,21 @@ export const PasswordGate: React.FC<PasswordGateProps> = ({
   const [showAdminPin, setShowAdminPin] = useState<boolean>(false);
   const [hasError, setHasError] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string>('');
-  const [totalLogins, setTotalLogins] = useState<number>(EMPTY_PORTAL_ANALYTICS.totalLogins);
+  const [totalLogins, setTotalLogins] = useState<number>(() => getCachedPortalAnalytics().totalLogins || EMPTY_PORTAL_ANALYTICS.totalLogins);
   const pinInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    const unsub = subscribeToPortalAnalytics((data) => {
-      setTotalLogins(data.totalLogins || 0);
-    });
-    return () => unsub();
+    let isMounted = true;
+    loadPortalAnalyticsFromCloud()
+      .then((data) => {
+        if (isMounted) {
+          setTotalLogins(data.totalLogins || 0);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      isMounted = false;
+    };
   }, []);
 
   // Active teachers in current school year (excluding Schulleitung)

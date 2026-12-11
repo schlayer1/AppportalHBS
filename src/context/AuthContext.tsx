@@ -3,7 +3,7 @@ import { PortalUser, CustomUserApp, SavedBoardTemplate, UserPreferences, PortalV
 import { BoardScreen } from '../components/board/types';
 import { 
   loadPortalDataFromCloud, 
-  savePortalDataToCloud, 
+  updatePortalDataTransactionally,
   subscribeToPortalData,
   loadStatistikTeachersFromCloud,
   subscribeToStatistikTeachers,
@@ -210,14 +210,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       if (persistDiff && (merged.added > 0 || merged.updated > 0) && !isSyncingBackRef.current) {
         isSyncingBackRef.current = true;
-        loadPortalDataFromCloud()
-          .then(d => {
-            const freshMerged = mergeStatistikTeachersIntoUsers(d.users, statistikList);
-            if (freshMerged.added > 0 || freshMerged.updated > 0) {
-              return savePortalDataToCloud({ ...d, users: freshMerged.users });
-            }
-            return true;
-          })
+        updatePortalDataTransactionally((d) => {
+          const freshMerged = mergeStatistikTeachersIntoUsers(d.users, statistikList);
+          if (freshMerged.added > 0 || freshMerged.updated > 0) {
+            return { users: freshMerged.users };
+          }
+          return null;
+        })
           .catch(() => {})
           .finally(() => {
             isSyncingBackRef.current = false;
@@ -268,15 +267,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (cloudData.mentiPresentations && cloudData.mentiPresentations.length > 0) {
         setMentiPresentations(cloudData.mentiPresentations);
       }
-      setActiveMentiSession(cloudData.activeMentiSession || null);
       if (cloudData.kahootGames && cloudData.kahootGames.length > 0) {
         setKahootGames(cloudData.kahootGames);
       }
-      setActiveKahootSession(cloudData.activeKahootSession || null);
       if (cloudData.oncooSessions && cloudData.oncooSessions.length > 0) {
         setOncooSessions(cloudData.oncooSessions);
       }
-      setActiveOncooSession(cloudData.activeOncooSession || null);
       setIsLoading(false);
     });
 
@@ -401,12 +397,49 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, []);
 
+  const upsertById = <T extends { id: string }>(list: T[] | undefined, item: T): T[] => {
+    const arr = Array.isArray(list) ? [...list] : [];
+    const idx = arr.findIndex((x) => x.id === item.id);
+    if (idx >= 0) {
+      arr[idx] = item;
+      return arr;
+    }
+    return [item, ...arr];
+  };
+
+  const patchUserPreferences = useCallback(async (
+    userId: string,
+    updater: (prev: UserPreferences) => UserPreferences
+  ) => {
+    const fallbackPref: UserPreferences = {
+      userId,
+      appOrder: [],
+      favorites: [],
+      customApps: [],
+      updatedAt: Date.now()
+    };
+    const optimisticPref = updater(allPreferences[userId] || fallbackPref);
+    setAllPreferences((prev) => ({ ...prev, [userId]: optimisticPref }));
+
+    const nextCloud = await updatePortalDataTransactionally((current) => {
+      const currentPref = current.preferences?.[userId] || fallbackPref;
+      const mergedPref = updater(currentPref);
+      return {
+        preferences: {
+          ...(current.preferences || {}),
+          [userId]: mergedPref
+        }
+      };
+    });
+    if (nextCloud?.preferences) {
+      setAllPreferences(nextCloud.preferences);
+    }
+  }, [allPreferences]);
+
   // Admin: Save updated users list to cloud
   const saveUsersList = useCallback(async (newUsers: PortalUser[]) => {
     setUsers(newUsers);
-    const cloudData = await loadPortalDataFromCloud();
-    cloudData.users = newUsers;
-    await savePortalDataToCloud(cloudData);
+    await updatePortalDataTransactionally(() => ({ users: newUsers }));
   }, []);
 
   // Admin: Sync with Vertretungsstatistik
@@ -420,128 +453,59 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Reorder apps for current user
   const updateAppOrder = useCallback(async (newOrder: string[]) => {
     if (!currentUser) return;
-    const currentPref = allPreferences[currentUser.id] || {
-      userId: currentUser.id,
-      appOrder: [],
-      favorites: [],
-      customApps: [],
-      updatedAt: Date.now()
-    };
-    const updatedPref: UserPreferences = {
-      ...currentPref,
+    await patchUserPreferences(currentUser.id, (prev) => ({
+      ...prev,
       appOrder: newOrder,
       updatedAt: Date.now()
-    };
-
-    const newAllPrefs = { ...allPreferences, [currentUser.id]: updatedPref };
-    setAllPreferences(newAllPrefs);
-
-    const cloudData = await loadPortalDataFromCloud();
-    cloudData.preferences = newAllPrefs;
-    await savePortalDataToCloud(cloudData);
-  }, [currentUser, allPreferences]);
+    }));
+  }, [currentUser, patchUserPreferences]);
 
   // Update favorites for current user
   const updateFavorites = useCallback(async (newFavorites: string[]) => {
     if (!currentUser) return;
-    const currentPref = allPreferences[currentUser.id] || {
-      userId: currentUser.id,
-      appOrder: [],
-      favorites: [],
-      customApps: [],
-      updatedAt: Date.now()
-    };
-    const updatedPref: UserPreferences = {
-      ...currentPref,
+    await patchUserPreferences(currentUser.id, (prev) => ({
+      ...prev,
       favorites: newFavorites,
       updatedAt: Date.now()
-    };
-
-    const newAllPrefs = { ...allPreferences, [currentUser.id]: updatedPref };
-    setAllPreferences(newAllPrefs);
-
-    const cloudData = await loadPortalDataFromCloud();
-    cloudData.preferences = newAllPrefs;
-    await savePortalDataToCloud(cloudData);
-  }, [currentUser, allPreferences]);
+    }));
+  }, [currentUser, patchUserPreferences]);
 
   // Add custom link / app for current user
   const addCustomApp = useCallback(async (appData: Omit<CustomUserApp, 'id' | 'createdAt'>) => {
     if (!currentUser) return;
-    const currentPref = allPreferences[currentUser.id] || {
-      userId: currentUser.id,
-      appOrder: [],
-      favorites: [],
-      customApps: [],
-      updatedAt: Date.now()
-    };
     const newCustomApp: CustomUserApp = {
       ...appData,
       id: `custom-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
       createdAt: Date.now()
     };
-    const updatedCustomApps = [...(currentPref.customApps || []), newCustomApp];
-    const updatedPref: UserPreferences = {
-      ...currentPref,
-      customApps: updatedCustomApps,
-      appOrder: currentPref.appOrder ? [...currentPref.appOrder, newCustomApp.id] : [newCustomApp.id],
+    await patchUserPreferences(currentUser.id, (prev) => ({
+      ...prev,
+      customApps: [...(prev.customApps || []), newCustomApp],
+      appOrder: prev.appOrder ? [...prev.appOrder, newCustomApp.id] : [newCustomApp.id],
       updatedAt: Date.now()
-    };
-
-    const newAllPrefs = { ...allPreferences, [currentUser.id]: updatedPref };
-    setAllPreferences(newAllPrefs);
-
-    const cloudData = await loadPortalDataFromCloud();
-    cloudData.preferences = newAllPrefs;
-    await savePortalDataToCloud(cloudData);
-  }, [currentUser, allPreferences]);
+    }));
+  }, [currentUser, patchUserPreferences]);
 
   // Remove custom link
   const removeCustomApp = useCallback(async (appId: string) => {
     if (!currentUser) return;
-    const currentPref = allPreferences[currentUser.id];
-    if (!currentPref) return;
-
-    const updatedCustomApps = (currentPref.customApps || []).filter(a => a.id !== appId);
-    const updatedOrder = (currentPref.appOrder || []).filter(id => id !== appId);
-    const updatedPref: UserPreferences = {
-      ...currentPref,
-      customApps: updatedCustomApps,
-      appOrder: updatedOrder,
+    await patchUserPreferences(currentUser.id, (prev) => ({
+      ...prev,
+      customApps: (prev.customApps || []).filter(a => a.id !== appId),
+      appOrder: (prev.appOrder || []).filter(id => id !== appId),
       updatedAt: Date.now()
-    };
-
-    const newAllPrefs = { ...allPreferences, [currentUser.id]: updatedPref };
-    setAllPreferences(newAllPrefs);
-
-    const cloudData = await loadPortalDataFromCloud();
-    cloudData.preferences = newAllPrefs;
-    await savePortalDataToCloud(cloudData);
-  }, [currentUser, allPreferences]);
+    }));
+  }, [currentUser, patchUserPreferences]);
 
   // Update preferred portal view mode (bento | compact | smartboard)
   const updatePortalViewMode = useCallback(async (mode: PortalViewMode) => {
     if (!currentUser) return;
-    const currentPref = allPreferences[currentUser.id] || {
-      userId: currentUser.id,
-      appOrder: [],
-      favorites: [],
-      customApps: [],
-      updatedAt: Date.now()
-    };
-    const updatedPref: UserPreferences = {
-      ...currentPref,
+    await patchUserPreferences(currentUser.id, (prev) => ({
+      ...prev,
       portalViewMode: mode,
       updatedAt: Date.now()
-    };
-
-    const newAllPrefs = { ...allPreferences, [currentUser.id]: updatedPref };
-    setAllPreferences(newAllPrefs);
-
-    const cloudData = await loadPortalDataFromCloud();
-    cloudData.preferences = newAllPrefs;
-    await savePortalDataToCloud(cloudData);
-  }, [currentUser, allPreferences]);
+    }));
+  }, [currentUser, patchUserPreferences]);
 
   // Save current blackboard state with Cloudflare R2 backup & thumbnail
   const saveBoardTemplate = useCallback(async (
@@ -638,9 +602,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const updatedTemplates = [newTemplate, ...boardTemplates];
     setBoardTemplates(updatedTemplates);
 
-    const cloudData = await loadPortalDataFromCloud();
-    cloudData.boardTemplates = updatedTemplates;
-    await savePortalDataToCloud(cloudData);
+    const nextCloud = await updatePortalDataTransactionally((current) => ({
+      boardTemplates: upsertById(current.boardTemplates, newTemplate)
+    }));
+    if (nextCloud?.boardTemplates) {
+      setBoardTemplates(nextCloud.boardTemplates);
+    }
 
     return newTemplate;
   }, [currentUser, boardTemplates]);
@@ -660,9 +627,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const updatedTemplates = boardTemplates.filter((t) => t.id !== templateId);
     setBoardTemplates(updatedTemplates);
 
-    const cloudData = await loadPortalDataFromCloud();
-    cloudData.boardTemplates = updatedTemplates;
-    await savePortalDataToCloud(cloudData);
+    const nextCloud = await updatePortalDataTransactionally((current) => ({
+      boardTemplates: (current.boardTemplates || []).filter((t) => t.id !== templateId)
+    }));
+    if (nextCloud?.boardTemplates) {
+      setBoardTemplates(nextCloud.boardTemplates);
+    }
   }, [boardTemplates]);
 
   // Menti Presentations Actions
@@ -685,18 +655,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     setMentiPresentations(updatedList);
-    const cloudData = await loadPortalDataFromCloud();
-    cloudData.mentiPresentations = updatedList;
-    await savePortalDataToCloud(cloudData);
+    const nextCloud = await updatePortalDataTransactionally((current) => ({
+      mentiPresentations: upsertById(current.mentiPresentations, presentationToSave)
+    }));
+    if (nextCloud?.mentiPresentations) {
+      setMentiPresentations(nextCloud.mentiPresentations);
+    }
     return presentationToSave;
   }, [currentUser, mentiPresentations]);
 
   const deleteMentiPresentation = useCallback(async (id: string) => {
     const updated = mentiPresentations.filter(p => p.id !== id);
     setMentiPresentations(updated);
-    const cloudData = await loadPortalDataFromCloud();
-    cloudData.mentiPresentations = updated;
-    await savePortalDataToCloud(cloudData);
+    const nextCloud = await updatePortalDataTransactionally((current) => ({
+      mentiPresentations: (current.mentiPresentations || []).filter(p => p.id !== id)
+    }));
+    if (nextCloud?.mentiPresentations) {
+      setMentiPresentations(nextCloud.mentiPresentations);
+    }
   }, [mentiPresentations]);
 
   const toggleShareMentiPresentation = useCallback(async (id: string) => {
@@ -707,9 +683,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return p;
     });
     setMentiPresentations(updated);
-    const cloudData = await loadPortalDataFromCloud();
-    cloudData.mentiPresentations = updated;
-    await savePortalDataToCloud(cloudData);
+    const nextCloud = await updatePortalDataTransactionally((current) => ({
+      mentiPresentations: (current.mentiPresentations || []).map(p =>
+        p.id === id ? { ...p, isShared: !p.isShared, updatedAt: Date.now() } : p
+      )
+    }));
+    if (nextCloud?.mentiPresentations) {
+      setMentiPresentations(nextCloud.mentiPresentations);
+    }
   }, [mentiPresentations]);
 
   const duplicateMentiPresentation = useCallback(async (id: string): Promise<MentiPresentation> => {
@@ -736,17 +717,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const updated = [newPresentation, ...mentiPresentations];
     setMentiPresentations(updated);
-    const cloudData = await loadPortalDataFromCloud();
-    cloudData.mentiPresentations = updated;
-    await savePortalDataToCloud(cloudData);
+    const nextCloud = await updatePortalDataTransactionally((current) => ({
+      mentiPresentations: upsertById(current.mentiPresentations, newPresentation)
+    }));
+    if (nextCloud?.mentiPresentations) {
+      setMentiPresentations(nextCloud.mentiPresentations);
+    }
     return newPresentation;
   }, [currentUser, mentiPresentations]);
 
   const updateActiveMentiSession = useCallback(async (session: MentiLiveSession | null) => {
     setActiveMentiSession(session);
-    const cloudData = await loadPortalDataFromCloud();
-    cloudData.activeMentiSession = session;
-    await savePortalDataToCloud(cloudData);
   }, []);
 
   // Kahoot Games Actions
@@ -768,18 +749,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     setKahootGames(updatedList);
-    const cloudData = await loadPortalDataFromCloud();
-    cloudData.kahootGames = updatedList;
-    await savePortalDataToCloud(cloudData);
+    const nextCloud = await updatePortalDataTransactionally((current) => ({
+      kahootGames: upsertById(current.kahootGames, gameToSave)
+    }));
+    if (nextCloud?.kahootGames) {
+      setKahootGames(nextCloud.kahootGames);
+    }
     return gameToSave;
   }, [currentUser, kahootGames]);
 
   const deleteKahootGame = useCallback(async (id: string) => {
     const updated = kahootGames.filter(g => g.id !== id);
     setKahootGames(updated);
-    const cloudData = await loadPortalDataFromCloud();
-    cloudData.kahootGames = updated;
-    await savePortalDataToCloud(cloudData);
+    const nextCloud = await updatePortalDataTransactionally((current) => ({
+      kahootGames: (current.kahootGames || []).filter(g => g.id !== id)
+    }));
+    if (nextCloud?.kahootGames) {
+      setKahootGames(nextCloud.kahootGames);
+    }
   }, [kahootGames]);
 
   const toggleShareKahootGame = useCallback(async (id: string) => {
@@ -790,9 +777,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return g;
     });
     setKahootGames(updated);
-    const cloudData = await loadPortalDataFromCloud();
-    cloudData.kahootGames = updated;
-    await savePortalDataToCloud(cloudData);
+    const nextCloud = await updatePortalDataTransactionally((current) => ({
+      kahootGames: (current.kahootGames || []).map(g =>
+        g.id === id ? { ...g, isShared: !g.isShared, updatedAt: Date.now() } : g
+      )
+    }));
+    if (nextCloud?.kahootGames) {
+      setKahootGames(nextCloud.kahootGames);
+    }
   }, [kahootGames]);
 
   const duplicateKahootGame = useCallback(async (id: string): Promise<KahootGame> => {
@@ -819,17 +811,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const updated = [newGame, ...kahootGames];
     setKahootGames(updated);
-    const cloudData = await loadPortalDataFromCloud();
-    cloudData.kahootGames = updated;
-    await savePortalDataToCloud(cloudData);
+    const nextCloud = await updatePortalDataTransactionally((current) => ({
+      kahootGames: upsertById(current.kahootGames, newGame)
+    }));
+    if (nextCloud?.kahootGames) {
+      setKahootGames(nextCloud.kahootGames);
+    }
     return newGame;
   }, [currentUser, kahootGames]);
 
   const updateActiveKahootSession = useCallback(async (session: KahootLiveSession | null) => {
     setActiveKahootSession(session);
-    const cloudData = await loadPortalDataFromCloud();
-    cloudData.activeKahootSession = session;
-    await savePortalDataToCloud(cloudData);
   }, []);
 
   // Oncoo Handlers
@@ -851,18 +843,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     setOncooSessions(updatedList);
-    const cloudData = await loadPortalDataFromCloud();
-    cloudData.oncooSessions = updatedList;
-    await savePortalDataToCloud(cloudData);
+    const nextCloud = await updatePortalDataTransactionally((current) => ({
+      oncooSessions: upsertById(current.oncooSessions, sessionToSave)
+    }));
+    if (nextCloud?.oncooSessions) {
+      setOncooSessions(nextCloud.oncooSessions);
+    }
     return sessionToSave;
   }, [currentUser, oncooSessions]);
 
   const deleteOncooSession = useCallback(async (id: string) => {
     const updated = oncooSessions.filter(s => s.id !== id);
     setOncooSessions(updated);
-    const cloudData = await loadPortalDataFromCloud();
-    cloudData.oncooSessions = updated;
-    await savePortalDataToCloud(cloudData);
+    const nextCloud = await updatePortalDataTransactionally((current) => ({
+      oncooSessions: (current.oncooSessions || []).filter(s => s.id !== id)
+    }));
+    if (nextCloud?.oncooSessions) {
+      setOncooSessions(nextCloud.oncooSessions);
+    }
   }, [oncooSessions]);
 
   const toggleShareOncooSession = useCallback(async (id: string) => {
@@ -873,9 +871,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return s;
     });
     setOncooSessions(updated);
-    const cloudData = await loadPortalDataFromCloud();
-    cloudData.oncooSessions = updated;
-    await savePortalDataToCloud(cloudData);
+    const nextCloud = await updatePortalDataTransactionally((current) => ({
+      oncooSessions: (current.oncooSessions || []).map(s =>
+        s.id === id ? { ...s, isShared: !s.isShared, updatedAt: Date.now() } : s
+      )
+    }));
+    if (nextCloud?.oncooSessions) {
+      setOncooSessions(nextCloud.oncooSessions);
+    }
   }, [oncooSessions]);
 
   const duplicateOncooSession = useCallback(async (id: string): Promise<OncooSession> => {
@@ -915,17 +918,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const updated = [newSession, ...oncooSessions];
     setOncooSessions(updated);
-    const cloudData = await loadPortalDataFromCloud();
-    cloudData.oncooSessions = updated;
-    await savePortalDataToCloud(cloudData);
+    const nextCloud = await updatePortalDataTransactionally((current) => ({
+      oncooSessions: upsertById(current.oncooSessions, newSession)
+    }));
+    if (nextCloud?.oncooSessions) {
+      setOncooSessions(nextCloud.oncooSessions);
+    }
     return newSession;
   }, [currentUser, oncooSessions]);
 
   const updateActiveOncooSession = useCallback(async (session: OncooSession | null) => {
     setActiveOncooSession(session);
-    const cloudData = await loadPortalDataFromCloud();
-    cloudData.activeOncooSession = session;
-    await savePortalDataToCloud(cloudData);
   }, []);
 
   return (

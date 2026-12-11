@@ -8,7 +8,8 @@ import {
   subscribeToKahootSession, 
   getKahootLiveSessionFromCloud,
   joinKahootSessionInCloud, 
-  submitKahootAnswerInCloud 
+  submitKahootAnswerInCloud,
+  attachFirestoreReconnectWatchdog
 } from '../../services/firebase';
 import { KahootLiveSession, KahootParticipant, KahootShape } from '../../types/kahootTypes';
 
@@ -142,18 +143,23 @@ export const KahootStudentPlayer: React.FC<KahootStudentPlayerProps> = ({
       });
     };
 
+    const watchdog = attachFirestoreReconnectWatchdog({
+      fetchLatest: async () => {
+        const live = await getKahootLiveSessionFromCloud(pinCode);
+        if (live) applyCloudSession(live);
+      },
+      intervalMs: 15_000,
+      staleThresholdMs: 14_000
+    });
+
     const unsubscribe = subscribeToKahootSession(pinCode, (sess) => {
+      watchdog.markSnapshotReceived();
       if (sess) applyCloudSession(sess);
     });
 
-    const heartbeat = setInterval(async () => {
-      const live = await getKahootLiveSessionFromCloud(pinCode);
-      if (live) applyCloudSession(live);
-    }, 1500);
-
     return () => {
       unsubscribe();
-      clearInterval(heartbeat);
+      watchdog.cleanup();
     };
   }, [pinCode]);
 

@@ -1,8 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { RotateCcw, QrCode, Smartphone, Users } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
-import { doc, onSnapshot, setDoc } from 'firebase/firestore';
-import { db, PORTAL_COLLECTION } from '../../../services/firebase';
+import { doc, onSnapshot, setDoc, increment } from 'firebase/firestore';
+import { db, PORTAL_COLLECTION, generateShortRoomCode } from '../../../services/firebase';
 
 interface PollOption {
   id: string;
@@ -12,9 +12,12 @@ interface PollOption {
 }
 
 export const PollWidget: React.FC = () => {
+  const [pollCode] = useState<string>(() => generateShortRoomCode(6));
+  const pollDocId = `poll_${pollCode}`;
   const [pollType, setPollType] = useState<'choice' | 'smiley' | 'stars'>('choice');
   const [showQrDrawer, setShowQrDrawer] = useState<boolean>(false);
   const [pollQuestion, setPollQuestion] = useState<string>('Welche Antwort ist richtig?');
+  const hasPublishedInitialRef = useRef<boolean>(false);
 
   const [votesState, setVotesState] = useState<Record<string, number>>({
     A: 0,
@@ -28,38 +31,16 @@ export const PollWidget: React.FC = () => {
     '5': 0
   });
 
-  // URL for mobile voting
+  // URL for mobile voting (room-scoped per widget instance)
   const voteUrl = typeof window !== 'undefined' 
-    ? `${window.location.origin}${window.location.pathname}?poll=active`
-    : 'https://appportalhbs.vercel.app/?poll=active';
+    ? `${window.location.origin}${window.location.pathname}?poll=${pollCode}`
+    : `https://appportalhbs.vercel.app/?poll=${pollCode}`;
 
-  // Synchronize with Firestore
+  // Realtime listener for incoming student votes on this widget's room document
   useEffect(() => {
     if (!db) return;
     try {
-      const pollDocRef = doc(db, PORTAL_COLLECTION, 'live_poll');
-
-      // Publish initial state to Firestore
-      setDoc(pollDocRef, {
-        livePoll: {
-          title: pollQuestion,
-          type: pollType,
-          active: true,
-          updatedAt: Date.now()
-        }
-      }, { merge: true }).catch(() => {});
-
-      const schoolDocRef = doc(db, 'schools', 'HBS_portal');
-      setDoc(schoolDocRef, {
-        livePoll: {
-          title: pollQuestion,
-          type: pollType,
-          active: true,
-          updatedAt: Date.now()
-        }
-      }, { merge: true }).catch(() => {});
-
-      // Realtime listener for incoming student votes
+      const pollDocRef = doc(db, PORTAL_COLLECTION, pollDocId);
       const unsubscribe = onSnapshot(pollDocRef, (snap) => {
         if (snap.exists()) {
           const d = snap.data();
@@ -70,9 +51,34 @@ export const PollWidget: React.FC = () => {
       });
       return () => unsubscribe();
     } catch (e) {
-      console.warn('Poll Firebase sync error:', e);
+      console.warn('Poll Firebase listener error:', e);
     }
-  }, [pollType, pollQuestion]);
+  }, [pollDocId]);
+
+  // Publish poll metadata (immediate on mount, debounced on question edits)
+  useEffect(() => {
+    if (!db) return;
+    const pollDocRef = doc(db, PORTAL_COLLECTION, pollDocId);
+    const publishMeta = () => {
+      setDoc(pollDocRef, {
+        livePoll: {
+          title: pollQuestion,
+          type: pollType,
+          active: true,
+          updatedAt: Date.now()
+        }
+      }, { merge: true }).catch((e) => console.warn('Poll Firebase sync error:', e));
+    };
+
+    if (!hasPublishedInitialRef.current) {
+      hasPublishedInitialRef.current = true;
+      publishMeta();
+      return;
+    }
+
+    const timer = window.setTimeout(publishMeta, 500);
+    return () => window.clearTimeout(timer);
+  }, [pollDocId, pollType, pollQuestion]);
 
   // Options definitions
   const choiceOptions: PollOption[] = [
@@ -103,15 +109,13 @@ export const PollWidget: React.FC = () => {
     setVotesState((prev) => ({ ...prev, [id]: (prev[id] || 0) + 1 }));
     if (db) {
       try {
-        const pollDocRef = doc(db, PORTAL_COLLECTION, 'live_poll');
+        const pollDocRef = doc(db, PORTAL_COLLECTION, pollDocId);
         await setDoc(pollDocRef, {
-          [`livePoll.votes.${id}`]: (votesState[id] || 0) + 1
+          livePoll: {
+            votes: { [id]: increment(1) },
+            updatedAt: Date.now()
+          }
         }, { merge: true });
-
-        const schoolDocRef = doc(db, 'schools', 'HBS_portal');
-        await setDoc(schoolDocRef, {
-          [`livePoll.votes.${id}`]: (votesState[id] || 0) + 1
-        }, { merge: true }).catch(() => {});
       } catch {}
     }
   };
@@ -123,17 +127,11 @@ export const PollWidget: React.FC = () => {
 
     if (db) {
       try {
-        const pollDocRef = doc(db, PORTAL_COLLECTION, 'live_poll');
+        const pollDocRef = doc(db, PORTAL_COLLECTION, pollDocId);
         await setDoc(pollDocRef, {
           'livePoll.votes': resetObj,
           'livePoll.updatedAt': Date.now()
         }, { merge: true });
-
-        const schoolDocRef = doc(db, 'schools', 'HBS_portal');
-        await setDoc(schoolDocRef, {
-          'livePoll.votes': resetObj,
-          'livePoll.updatedAt': Date.now()
-        }, { merge: true }).catch(() => {});
       } catch {}
     }
   };
@@ -212,6 +210,9 @@ export const PollWidget: React.FC = () => {
               <Smartphone className="w-4 h-4 text-hbs-blue" />
               <span>Mit dem Handy/iPad scannen</span>
             </span>
+            <p className="text-[10px] font-mono font-bold text-hbs-blue">
+              Raum-Code: {pollCode}
+            </p>
             <p className="text-[10px] text-slate-500 leading-tight">
               Schüler scannen den QR-Code, stimmen anonym ab und die Balken wachsen live an der Tafel mit!
             </p>

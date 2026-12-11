@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
   X, 
   Printer, 
@@ -26,7 +26,7 @@ import { BoardScreen } from './types';
 import { PORTAL_CONFIG } from '../../config/apps';
 import { useAuth } from '../../context/AuthContext';
 import { formatTeacherName } from '../../types/user';
-import { db, PORTAL_COLLECTION } from '../../services/firebase';
+import { db, PORTAL_COLLECTION, generateShortRoomCode } from '../../services/firebase';
 import { doc, setDoc } from 'firebase/firestore';
 import { uploadFileToR2, getR2DownloadUrl } from '../../services/r2StorageService';
 import { getCachedFolders, createStorageFolder, addStorageFileRecord } from '../../services/storageFirestoreService';
@@ -125,9 +125,13 @@ export const ExportBoardModal: React.FC<ExportBoardModalProps> = ({
   const videoWidgets = activeScreen.widgets.filter((w) => w.type === 'video');
   const linkWidgets = activeScreen.widgets.filter((w) => w.type === 'hyperlink' || w.type === 'embed');
 
+  // Room-scoped share code so parallel teachers do not overwrite each other's board export
+  const [shareCode, setShareCode] = useState<string>(() => generateShortRoomCode(6));
+  const shareCodeRef = useRef<string>(shareCode);
+
   const shareUrl = typeof window !== 'undefined'
-    ? `${window.location.origin}${window.location.pathname}?boardShare=active`
-    : 'https://appportalhbs.vercel.app/?boardShare=active';
+    ? `${window.location.origin}${window.location.pathname}?boardShare=${shareCode}`
+    : `https://appportalhbs.vercel.app/?boardShare=${shareCode}`;
 
   // Board Snapshot Capture (Runs strictly ONCE when modal is opened, preventing print dialog loop)
   const captureBoard = async () => {
@@ -186,6 +190,9 @@ export const ExportBoardModal: React.FC<ExportBoardModalProps> = ({
       setR2Status('idle');
       return;
     }
+    const nextCode = generateShortRoomCode(6);
+    shareCodeRef.current = nextCode;
+    setShareCode(nextCode);
     const timeout = setTimeout(captureBoard, 150);
     return () => clearTimeout(timeout);
   }, [isOpen]);
@@ -222,7 +229,9 @@ export const ExportBoardModal: React.FC<ExportBoardModalProps> = ({
       updatedAt: Date.now()
     };
 
+    const activeCode = shareCodeRef.current || shareCode;
     try {
+      localStorage.setItem(`hbs_live_shared_board_${activeCode}`, JSON.stringify(sharedPayload));
       localStorage.setItem('hbs_live_shared_board', JSON.stringify(sharedPayload));
       if (db) {
         // Firestore 1MB safety guard: only store image string if it is a compact URL (< 500KB)
@@ -231,15 +240,10 @@ export const ExportBoardModal: React.FC<ExportBoardModalProps> = ({
           ? sharedPayload
           : { ...sharedPayload, snapshotUrl: '' };
 
-        const portalDocRef = doc(db, PORTAL_COLLECTION, 'shared_board');
+        const portalDocRef = doc(db, PORTAL_COLLECTION, `board_${activeCode}`);
         await setDoc(portalDocRef, {
           sharedBoard: firestorePayload
         }, { merge: true });
-
-        const schoolDocRef = doc(db, 'schools', 'HBS_portal');
-        await setDoc(schoolDocRef, {
-          sharedBoard: firestorePayload
-        }, { merge: true }).catch(() => {});
       }
     } catch (e) {
       console.warn('Fehler beim Publizieren des Schüler-Tafelbildes:', e);
