@@ -158,6 +158,7 @@ WICHTIGE DIDAKTISCHE VORGABEN:
         systemInstruction: 'Du bist ein erfahrener Fachdidaktiker und erstellst hochwertige interaktive Unterrichtsfolien als valides JSON.',
         temperature: 0.35,
         responseMimeType: 'application/json',
+        taskProfile: 'fast',
       });
 
       const cleanJson = geminiService.cleanJsonOutput(res.text);

@@ -14,11 +14,43 @@ const CANDIDATE_FLASH_MODELS = [
   'gemini-flash-latest',
 ];
 
-const REQUEST_TIMEOUT_MS = 45000;
+const REQUEST_TIMEOUT_MS = 16000;
+const TOTAL_BUDGET_MS = 50000;
 const MAX_CHAT_MESSAGES = 20;
 const MAX_MESSAGE_CHARS = 12000;
 const MAX_ATTACHMENTS = 3;
 const MAX_TOTAL_ATTACHMENT_BASE64_CHARS = 4_200_000;
+
+let serverKeyCursor = 0;
+
+function collectServerKeys(): string[] {
+  const keys: string[] = [];
+  const pushKeys = (raw?: string) => {
+    if (!raw) return;
+    for (const part of raw.split(/[\s,;]+/)) {
+      const clean = part.trim();
+      if (clean && !keys.includes(clean)) {
+        keys.push(clean);
+      }
+    }
+  };
+  pushKeys(process.env.GEMINI_API_KEY);
+  pushKeys(process.env.GEMINI_BACKUP_API_KEY);
+  pushKeys(process.env.GEMINI_API_KEYS);
+  return keys;
+}
+
+function getRotatedServerKeys(): string[] {
+  const keys = collectServerKeys();
+  if (keys.length <= 1) return keys;
+  const startIdx = serverKeyCursor % keys.length;
+  serverKeyCursor = (serverKeyCursor + 1) % keys.length;
+  return [...keys.slice(startIdx), ...keys.slice(0, startIdx)];
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 const ALLOWED_ATTACHMENT_MIMES = new Set([
   'image/jpeg',
@@ -208,13 +240,17 @@ export default async function handler(req: any, res: any) {
       typeof body.apiKey === 'string' && body.apiKey.trim() && body.apiKey.trim() !== 'serverless-proxy'
         ? body.apiKey.trim()
         : '';
-    const serverKey = (process.env.GEMINI_API_KEY || '').trim();
-    const activeKey = clientKey || serverKey;
+    const rotatedServerKeys = getRotatedServerKeys();
+    const candidateKeys: string[] = [];
+    if (clientKey) candidateKeys.push(clientKey);
+    for (const sk of rotatedServerKeys) {
+      if (!candidateKeys.includes(sk)) candidateKeys.push(sk);
+    }
 
-    if (!activeKey) {
+    if (candidateKeys.length === 0) {
       return res.status(401).json({
         error:
-          'Kein Gemini API-Schlüssel konfiguriert. Bitte hinterlege GEMINI_API_KEY in Vercel als Secret oder trage einen persönlichen Schlüssel in den KI-Einstellungen ein.',
+          'Kein Gemini API-Schlüssel konfiguriert. Bitte hinterlege GEMINI_API_KEY (oder GEMINI_API_KEYS) in Vercel als Secret oder trage einen persönlichen Schlüssel in den KI-Einstellungen ein.',
       });
     }
 
@@ -244,129 +280,182 @@ export default async function handler(req: any, res: any) {
         data: att.data,
       },
     }));
-    let lastErrorMessage = '';
 
-    for (const currentModel of candidateModels) {
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(currentModel)}:generateContent?key=${encodeURIComponent(activeKey)}`;
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    const generationConfig: Record<string, any> = {
+      temperature: typeof temperature === 'number' ? temperature : 0.3,
+      maxOutputTokens:
+        typeof maxOutputTokens === 'number' ? Math.max(1024, Math.min(maxOutputTokens, 8192)) : 4096,
+    };
+    if (responseMimeType === 'application/json') {
+      generationConfig.responseMimeType = 'application/json';
+    }
 
-      try {
-        const generationConfig: Record<string, any> = {
-          temperature: typeof temperature === 'number' ? temperature : 0.3,
-          maxOutputTokens: typeof maxOutputTokens === 'number' ? Math.min(maxOutputTokens, 8192) : 4096,
-        };
-        if (responseMimeType === 'application/json') {
-          generationConfig.responseMimeType = 'application/json';
-        }
-
-        let contents: Array<{ role: string; parts: any[] }>;
-        if (sanitizedMessages.length > 0) {
-          contents = sanitizedMessages.map((m) => ({
-            role: m.role,
-            parts: [{ text: m.text }],
-          }));
-          if (inlineParts.length > 0) {
-            let lastUserIdx = -1;
-            for (let i = contents.length - 1; i >= 0; i--) {
-              if (contents[i].role === 'user') {
-                lastUserIdx = i;
-                break;
-              }
-            }
-            if (lastUserIdx !== -1) {
-              contents[lastUserIdx].parts = [...contents[lastUserIdx].parts, ...inlineParts];
-            } else {
-              contents.push({
-                role: 'user',
-                parts: [{ text: 'Bitte analysiere diesen Dateianhang.' }, ...inlineParts],
-              });
-            }
+    let contents: Array<{ role: string; parts: any[] }>;
+    if (sanitizedMessages.length > 0) {
+      contents = sanitizedMessages.map((m) => ({
+        role: m.role,
+        parts: [{ text: m.text }],
+      }));
+      if (inlineParts.length > 0) {
+        let lastUserIdx = -1;
+        for (let i = contents.length - 1; i >= 0; i--) {
+          if (contents[i].role === 'user') {
+            lastUserIdx = i;
+            break;
           }
+        }
+        if (lastUserIdx !== -1) {
+          contents[lastUserIdx].parts = [...contents[lastUserIdx].parts, ...inlineParts];
         } else {
-          const singleParts: any[] = [];
-          if (fullPrompt) {
-            singleParts.push({ text: fullPrompt });
-          } else {
-            singleParts.push({ text: 'Bitte analysiere diesen Dateianhang.' });
-          }
-          singleParts.push(...inlineParts);
-          contents = [{ role: 'user', parts: singleParts }];
-        }
-
-        const requestBody: Record<string, any> = {
-          contents,
-          generationConfig,
-        };
-
-        if (sanitizedMessages.length > 0 && typeof systemPrompt === 'string' && systemPrompt.trim()) {
-          requestBody.systemInstruction = {
-            parts: [{ text: systemPrompt.trim() }],
-          };
-        }
-
-        const response = await fetch(endpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal: controller.signal,
-          body: JSON.stringify(requestBody),
-        });
-
-        clearTimeout(timeoutId);
-
-        const data: any = await response.json().catch(() => null);
-
-        if (response.ok && data) {
-          const firstCandidate = data.candidates?.[0];
-          const parts: any[] = Array.isArray(firstCandidate?.content?.parts)
-            ? firstCandidate.content.parts
-            : [];
-          const nonThoughtParts = parts.filter(
-            (p) => !p?.thought && typeof p?.text === 'string' && p.text.trim().length > 0
-          );
-          const text =
-            nonThoughtParts.length > 0
-              ? nonThoughtParts.map((p) => p.text).join('\n')
-              : typeof parts[0]?.text === 'string'
-                ? parts[0].text
-                : undefined;
-          if (typeof text === 'string' && text.trim().length > 0) {
-            return res.status(200).json({ text, model: currentModel });
-          }
-
-          const finishReason = firstCandidate?.finishReason;
-          const blockReason = data.promptFeedback?.blockReason;
-          if (finishReason && finishReason !== 'STOP') {
-            lastErrorMessage = `Modell ${currentModel} beendet mit Status "${finishReason}".`;
-          } else if (blockReason) {
-            lastErrorMessage = `Prompt wurde durch Sicherheitsfilter geblockt (${blockReason}).`;
-          } else {
-            lastErrorMessage = `Modell ${currentModel} lieferte eine leere Antwort.`;
-          }
-          continue;
-        }
-
-        const errMsg = data?.error?.message || `HTTP ${response.status}`;
-        lastErrorMessage = errMsg;
-
-        if (
-          response.status === 400 &&
-          (errMsg.includes('API_KEY_INVALID') || errMsg.includes('key not valid'))
-        ) {
-          return res.status(400).json({
-            error: 'Der Gemini API-Schlüssel ist ungültig. Bitte prüfen Sie den hinterlegten Schlüssel.',
+          contents.push({
+            role: 'user',
+            parts: [{ text: 'Bitte analysiere diesen Dateianhang.' }, ...inlineParts],
           });
         }
-      } catch (err: any) {
-        clearTimeout(timeoutId);
-        lastErrorMessage =
-          err?.name === 'AbortError'
-            ? `Zeitüberschreitung nach ${REQUEST_TIMEOUT_MS / 1000}s bei Modell ${currentModel}`
-            : err?.message || String(err);
+      }
+    } else {
+      const singleParts: any[] = [];
+      if (fullPrompt) {
+        singleParts.push({ text: fullPrompt });
+      } else {
+        singleParts.push({ text: 'Bitte analysiere diesen Dateianhang.' });
+      }
+      singleParts.push(...inlineParts);
+      contents = [{ role: 'user', parts: singleParts }];
+    }
+
+    const requestBody: Record<string, any> = {
+      contents,
+      generationConfig,
+    };
+
+    if (sanitizedMessages.length > 0 && typeof systemPrompt === 'string' && systemPrompt.trim()) {
+      requestBody.systemInstruction = {
+        parts: [{ text: systemPrompt.trim() }],
+      };
+    }
+
+    const requestStartedAt = Date.now();
+    let lastErrorMessage = '';
+    let sawRateLimit = false;
+    let sawTransient = false;
+
+    outer: for (const currentModel of candidateModels) {
+      for (const activeKey of candidateKeys) {
+        const elapsedMs = Date.now() - requestStartedAt;
+        const remainingBudgetMs = TOTAL_BUDGET_MS - elapsedMs;
+        if (remainingBudgetMs < 2000) {
+          break outer;
+        }
+
+        const attemptTimeoutMs = Math.min(REQUEST_TIMEOUT_MS, remainingBudgetMs - 400);
+        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(currentModel)}:generateContent?key=${encodeURIComponent(activeKey)}`;
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), attemptTimeoutMs);
+
+        try {
+          const response = await fetch(endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: controller.signal,
+            body: JSON.stringify(requestBody),
+          });
+
+          clearTimeout(timeoutId);
+
+          const data: any = await response.json().catch(() => null);
+
+          if (response.ok && data) {
+            const firstCandidate = data.candidates?.[0];
+            const parts: any[] = Array.isArray(firstCandidate?.content?.parts)
+              ? firstCandidate.content.parts
+              : [];
+            const nonThoughtParts = parts.filter(
+              (p) => !p?.thought && typeof p?.text === 'string' && p.text.trim().length > 0
+            );
+            const text =
+              nonThoughtParts.length > 0
+                ? nonThoughtParts.map((p) => p.text).join('\n')
+                : typeof parts[0]?.text === 'string'
+                  ? parts[0].text
+                  : undefined;
+            if (typeof text === 'string' && text.trim().length > 0) {
+              return res.status(200).json({
+                text,
+                model: currentModel,
+                keyPoolSize: candidateKeys.length,
+              });
+            }
+
+            const finishReason = firstCandidate?.finishReason;
+            const blockReason = data.promptFeedback?.blockReason;
+            if (finishReason && finishReason !== 'STOP') {
+              lastErrorMessage = `Modell ${currentModel} beendet mit Status "${finishReason}".`;
+            } else if (blockReason) {
+              lastErrorMessage = `Prompt wurde durch Sicherheitsfilter geblockt (${blockReason}).`;
+            } else {
+              lastErrorMessage = `Modell ${currentModel} lieferte eine leere Antwort.`;
+            }
+            // Empty/blocked response depends on model rather than key; move to next model
+            break;
+          }
+
+          const errMsg = data?.error?.message || `HTTP ${response.status}`;
+          lastErrorMessage = errMsg;
+
+          if (
+            response.status === 400 &&
+            (errMsg.includes('API_KEY_INVALID') || errMsg.includes('key not valid'))
+          ) {
+            if (clientKey && activeKey === clientKey) {
+              return res.status(400).json({
+                error: 'Der Gemini API-Schlüssel ist ungültig. Bitte prüfen Sie den hinterlegten Schlüssel.',
+              });
+            }
+            continue;
+          }
+
+          if (response.status === 404 || response.status === 410) {
+            // Model unavailable; switch model immediately without burning remaining keys
+            break;
+          }
+
+          if (response.status === 429 || response.status === 503) {
+            if (response.status === 429) sawRateLimit = true;
+            if (response.status === 503) sawTransient = true;
+            const jitterMs = 300 + Math.floor(Math.random() * 500);
+            const postElapsedMs = Date.now() - requestStartedAt;
+            if (TOTAL_BUDGET_MS - postElapsedMs > jitterMs + 2000) {
+              await sleep(jitterMs);
+            }
+            continue;
+          }
+
+          if (response.status === 401 || response.status === 403) {
+            continue;
+          }
+
+          break;
+        } catch (err: any) {
+          clearTimeout(timeoutId);
+          lastErrorMessage =
+            err?.name === 'AbortError'
+              ? `Zeitüberschreitung nach ${Math.round(attemptTimeoutMs / 1000)}s bei Modell ${currentModel}`
+              : err?.message || String(err);
+          sawTransient = true;
+        }
       }
     }
 
-    return res.status(502).json({
+    if (sawRateLimit) {
+      return res.status(429).json({
+        error:
+          'Die KI-Kontingente sind gerade stark ausgelastet (Rate-Limit). Bitte in ein paar Sekunden erneut versuchen.',
+        code: 'RATE_LIMIT',
+      });
+    }
+
+    return res.status(sawTransient ? 503 : 502).json({
       error: `Kein Gemini-Modell erreichbar. Letzter Fehler: ${lastErrorMessage}`,
     });
   } catch (err: any) {

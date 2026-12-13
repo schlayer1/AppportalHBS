@@ -9,6 +9,27 @@ export const STORAGE_KEYS = {
   API_KEY: 'hbs_gemini_api_key',
   SELECTED_MODEL: 'hbs_gemini_selected_model',
   CACHED_MODEL: 'hbs_gemini_cached_working_model',
+  DIAGNOSTICS: 'hbs_ai_diagnostics_v1',
+};
+
+export interface AiDiagnostics {
+  totalRequests: number;
+  rateLimitHits: number;
+  retriesSucceeded: number;
+  lastModelUsed: string;
+  lastKeyPoolSize: number;
+  lastErrorMsg: string;
+  lastUpdatedAt: number;
+}
+
+const EMPTY_DIAGNOSTICS: AiDiagnostics = {
+  totalRequests: 0,
+  rateLimitHits: 0,
+  retriesSucceeded: 0,
+  lastModelUsed: '',
+  lastKeyPoolSize: 0,
+  lastErrorMsg: '',
+  lastUpdatedAt: 0,
 };
 
 // Zukunftssichere Free-Tier-Modelle in bevorzugter Prioritätsreihenfolge
@@ -19,6 +40,12 @@ export const CANDIDATE_FLASH_MODELS = [
   'gemini-3.8-flash',
   'gemini-3.6-flash',
   'gemini-flash-latest',
+];
+
+const FAST_LOAD_BALANCED_MODELS = [
+  'gemini-flash-lite-latest',
+  'gemini-3.5-flash-lite',
+  'gemini-3.6-flash',
 ];
 
 export interface GeminiTestResult {
@@ -39,6 +66,8 @@ export interface GeminiInlineAttachment {
   data: string;
 }
 
+export type GeminiTaskProfile = 'fast' | 'reasoning';
+
 interface GeminiCascadeRequest {
   key?: string;
   prompt?: string;
@@ -50,10 +79,50 @@ interface GeminiCascadeRequest {
   preferredModel?: string;
   availableModels?: string[];
   maxOutputTokens?: number;
+  taskProfile?: GeminiTaskProfile;
 }
 
 class GeminiService {
   private inMemoryWorkingModel: string | null = null;
+  private fastModelCursor = 0;
+
+  public getAiDiagnostics(): AiDiagnostics {
+    if (typeof window === 'undefined') return { ...EMPTY_DIAGNOSTICS };
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.DIAGNOSTICS);
+      if (raw) {
+        return { ...EMPTY_DIAGNOSTICS, ...JSON.parse(raw) };
+      }
+    } catch {
+      // ignore
+    }
+    return { ...EMPTY_DIAGNOSTICS };
+  }
+
+  private updateAiDiagnostics(updater: (prev: AiDiagnostics) => AiDiagnostics): void {
+    if (typeof window === 'undefined') return;
+    try {
+      const next = updater(this.getAiDiagnostics());
+      next.lastUpdatedAt = Date.now();
+      localStorage.setItem(STORAGE_KEYS.DIAGNOSTICS, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  }
+
+  private isTransientRateLimitError(err: any): boolean {
+    const status = Number(err?.status || 0);
+    if (status === 429 || status === 503) return true;
+    const msg = String(err?.message || '').toLowerCase();
+    return (
+      msg.includes('429') ||
+      msg.includes('rate-limit') ||
+      msg.includes('rate limit') ||
+      msg.includes('resource_exhausted') ||
+      msg.includes('503') ||
+      msg.includes('high demand')
+    );
+  }
 
   /**
    * Gibt einen optional vom Nutzer gesetzten persönlichen Key aus localStorage zurück.
@@ -186,8 +255,24 @@ class GeminiService {
     preferredModel?: string;
     availableModels?: string[];
     maxOutputTokens?: number;
+    taskProfile?: GeminiTaskProfile;
   }): Promise<{ text: string; modelUsed: string }> {
-    return this.runCascadeRequest(options);
+    try {
+      return await this.runCascadeRequest(options);
+    } catch (firstErr: any) {
+      if (!this.isTransientRateLimitError(firstErr)) {
+        throw firstErr;
+      }
+      this.inMemoryWorkingModel = null;
+      const jitterMs = 1800 + Math.floor(Math.random() * 1200);
+      await new Promise((resolve) => setTimeout(resolve, jitterMs));
+      const retryRes = await this.runCascadeRequest(options);
+      this.updateAiDiagnostics((prev) => ({
+        ...prev,
+        retriesSucceeded: prev.retriesSucceeded + 1,
+      }));
+      return retryRes;
+    }
   }
 
   /**
@@ -213,12 +298,24 @@ class GeminiService {
   ): Promise<{ text: string; modelUsed: string }> {
     const customKey = options.key?.trim() || this.getApiKey();
     const preference = options.preferredModel || this.getSelectedModelPreference();
-    const requestedModel =
-      preference && preference !== 'auto'
-        ? preference
-        : this.inMemoryWorkingModel || 'auto';
+    let requestedModel: string;
+    if (preference && preference !== 'auto') {
+      requestedModel = preference;
+    } else if (options.taskProfile === 'fast') {
+      requestedModel = FAST_LOAD_BALANCED_MODELS[this.fastModelCursor % FAST_LOAD_BALANCED_MODELS.length];
+      this.fastModelCursor = (this.fastModelCursor + 1) % FAST_LOAD_BALANCED_MODELS.length;
+    } else if (options.taskProfile === 'reasoning') {
+      requestedModel = 'gemini-4-hydrogen';
+    } else {
+      requestedModel = this.inMemoryWorkingModel || 'auto';
+    }
     const hasMessages = Array.isArray(options.messages) && options.messages.length > 0;
     const hasAttachments = Array.isArray(options.attachments) && options.attachments.length > 0;
+
+    this.updateAiDiagnostics((prev) => ({
+      ...prev,
+      totalRequests: prev.totalRequests + 1,
+    }));
 
     // 1. Primärer Pfad: Sicherer Serverless-Proxy (/api/gemini)
     try {
@@ -243,6 +340,12 @@ class GeminiService {
         if (data?.text) {
           const usedModel = data.model || CANDIDATE_FLASH_MODELS[0];
           this.inMemoryWorkingModel = usedModel;
+          this.updateAiDiagnostics((prev) => ({
+            ...prev,
+            lastModelUsed: usedModel,
+            lastKeyPoolSize: Number(data.keyPoolSize) || prev.lastKeyPoolSize || 1,
+            lastErrorMsg: '',
+          }));
           try {
             localStorage.setItem(STORAGE_KEYS.CACHED_MODEL, usedModel);
           } catch {
@@ -254,7 +357,18 @@ class GeminiService {
 
       if (proxyResponse.status !== 404) {
         const errJson = await proxyResponse.json().catch(() => ({}));
-        throw new Error(errJson?.error || `HTTP ${proxyResponse.status} vom Gemini-Proxy`);
+        const errMsg = errJson?.error || `HTTP ${proxyResponse.status} vom Gemini-Proxy`;
+        const err: any = new Error(errMsg);
+        err.status = proxyResponse.status;
+        if (proxyResponse.status === 429 || proxyResponse.status === 503) {
+          this.inMemoryWorkingModel = null;
+        }
+        this.updateAiDiagnostics((prev) => ({
+          ...prev,
+          rateLimitHits: prev.rateLimitHits + (proxyResponse.status === 429 ? 1 : 0),
+          lastErrorMsg: errMsg,
+        }));
+        throw err;
       }
     } catch (proxyErr: any) {
       if (proxyErr?.message && !proxyErr.message.includes('404')) {

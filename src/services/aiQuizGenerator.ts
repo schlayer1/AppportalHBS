@@ -87,6 +87,7 @@ WICHTIGE DIDAKTISCHE VORGABEN:
     systemInstruction: 'Du bist ein erfahrener Pädagoge und erstellst hochwertige Schul-Quizfragen im strikten JSON-Format mit zufällig verteilten richtigen Antworten.',
     temperature: 0.45,
     responseMimeType: 'application/json',
+    taskProfile: 'fast',
   });
 
   const cleanJson = geminiService.cleanJsonOutput(result.text);

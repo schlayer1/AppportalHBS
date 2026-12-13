@@ -356,6 +356,9 @@ export function decodeStatelessFokusVideo(encoded: string): FokusVideoItem | nul
   }
 }
 
+const YT_CONTEXT_CACHE_PREFIX = 'hbs_yt_ctx_v1_';
+const YT_CONTEXT_CACHE_TTL_MS = 30 * 60 * 1000;
+
 export async function fetchYouTubeVideoContext(videoId: string): Promise<YouTubeVideoContext> {
   const fallback: YouTubeVideoContext = {
     videoId,
@@ -369,12 +372,41 @@ export async function fetchYouTubeVideoContext(videoId: string): Promise<YouTube
     thumbnail: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
   };
 
+  if (typeof window !== 'undefined') {
+    try {
+      const raw = sessionStorage.getItem(`${YT_CONTEXT_CACHE_PREFIX}${videoId}`);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (
+          parsed?.cachedAt &&
+          Date.now() - Number(parsed.cachedAt) < YT_CONTEXT_CACHE_TTL_MS &&
+          parsed?.context?.videoId === videoId
+        ) {
+          return parsed.context as YouTubeVideoContext;
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
+
   try {
     const res = await fetch(`/api/youtube-search?videoId=${encodeURIComponent(videoId)}`);
     if (res.ok) {
       const data = await res.json();
       if (data?.context && data.context.videoId) {
-        return data.context as YouTubeVideoContext;
+        const ctx = data.context as YouTubeVideoContext;
+        if (typeof window !== 'undefined' && (ctx.title !== 'YouTube-Video' || ctx.hasTranscript)) {
+          try {
+            sessionStorage.setItem(
+              `${YT_CONTEXT_CACHE_PREFIX}${videoId}`,
+              JSON.stringify({ cachedAt: Date.now(), context: ctx })
+            );
+          } catch {
+            // ignore storage quota errors
+          }
+        }
+        return ctx;
       }
     }
   } catch {

@@ -76,6 +76,7 @@ import {
   normalizeToolId,
   resolveToolDisplayInfo
 } from '../../services/cloudflareAnalytics';
+import { geminiService, AiDiagnostics } from '../../services/geminiService';
 
 interface AdminPanelModalProps {
   isOpen: boolean;
@@ -107,9 +108,11 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({ isOpen, onClos
   const [expandedAnalyticsUsers, setExpandedAnalyticsUsers] = useState<Record<string, boolean>>({});
   const [edgeLatency, setEdgeLatency] = useState<number | null>(null);
   const [clientEnv] = useState(() => detectClientEnvironment());
+  const [aiDiag, setAiDiag] = useState<AiDiagnostics>(() => geminiService.getAiDiagnostics());
 
   useEffect(() => {
     if (!isOpen) return;
+    setAiDiag(geminiService.getAiDiagnostics());
     void migrateLegacyAppStatsIfNeeded();
     const unsubAnalytics = subscribeToPortalAnalytics((data) => {
       setPortalAnalytics(data);
@@ -2006,6 +2009,79 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({ isOpen, onClos
                     </span>
                   </div>
                 </div>
+              </div>
+
+              {/* KI- & Free-Tier-Kontingent Monitoring (0 €) */}
+              <div className="p-4 bg-white rounded-2xl border border-slate-200 shadow-2xs space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-purple-600" />
+                    <h4 className="text-xs font-black text-slate-800 uppercase tracking-wider">
+                      KI- & Kontingent-Status (0 € Free Tier)
+                    </h4>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-bold">
+                    <a
+                      href="https://aistudio.google.com/rate-limit"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-2 py-1 rounded-lg bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 inline-flex items-center gap-1"
+                    >
+                      <span>AI Studio Limits</span>
+                      <ExternalLink className="w-2.5 h-2.5" />
+                    </a>
+                    <a
+                      href="https://console.firebase.google.com/project/terminkalender-7f269/usage"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 inline-flex items-center gap-1"
+                    >
+                      <span>Firebase Reads/Writes</span>
+                      <ExternalLink className="w-2.5 h-2.5" />
+                    </a>
+                    <a
+                      href="https://vercel.com/schlayer1/appportalhbs/analytics"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 inline-flex items-center gap-1"
+                    >
+                      <span>Vercel Usage</span>
+                      <ExternalLink className="w-2.5 h-2.5" />
+                    </a>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-100">
+                    <span className="text-[10px] font-bold text-slate-400 block uppercase">KI-Anfragen (Gerät)</span>
+                    <span className="font-black text-slate-800 font-mono mt-0.5 block">
+                      {aiDiag.totalRequests}
+                    </span>
+                  </div>
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-100">
+                    <span className="text-[10px] font-bold text-slate-400 block uppercase">429 Rate-Limits</span>
+                    <span className={`font-black font-mono mt-0.5 block ${aiDiag.rateLimitHits > 0 ? 'text-amber-600' : 'text-emerald-600'}`}>
+                      {aiDiag.rateLimitHits} ({aiDiag.retriesSucceeded} per Retry gerettet)
+                    </span>
+                  </div>
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-100">
+                    <span className="text-[10px] font-bold text-slate-400 block uppercase">Key-Pool Größe</span>
+                    <span className="font-black text-slate-800 font-mono mt-0.5 block">
+                      {aiDiag.lastKeyPoolSize > 0 ? `${aiDiag.lastKeyPoolSize} Key(s)` : 'Noch nicht getestet'}
+                    </span>
+                  </div>
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-100">
+                    <span className="text-[10px] font-bold text-slate-400 block uppercase">Letztes Modell</span>
+                    <span className="font-bold text-slate-800 font-mono mt-0.5 block truncate">
+                      {aiDiag.lastModelUsed || '—'}
+                    </span>
+                  </div>
+                </div>
+                {aiDiag.lastErrorMsg && (
+                  <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+                    Letzter KI-Hinweis: {aiDiag.lastErrorMsg}
+                  </p>
+                )}
               </div>
 
               {/* Geräte- & nutzerübergreifende KPI-Übersicht */}

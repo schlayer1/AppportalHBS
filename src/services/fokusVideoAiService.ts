@@ -203,6 +203,7 @@ Antworte AUSSCHLIESSLICH als valides JSON-Objekt mit genau dieser Struktur (ohne
       'Du bist ein deutscher Schul-Didaktik-Experte. Du antwortest immer präzise auf Deutsch und ausschließlich mit einem validen JSON-Objekt.',
     temperature: 0.35,
     responseMimeType: 'application/json',
+    taskProfile: 'reasoning',
   });
 
   const parsed = extractJsonObject(response.text);

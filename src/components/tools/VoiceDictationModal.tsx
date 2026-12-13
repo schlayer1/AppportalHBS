@@ -27,6 +27,8 @@ interface VoiceDictationModalProps {
   onSendToBoard?: (noteText: string) => void;
 }
 
+const MAX_RECORDING_SECONDS = 90;
+
 export const VoiceDictationModal: React.FC<VoiceDictationModalProps> = ({
   isOpen,
   onClose,
@@ -42,6 +44,7 @@ export const VoiceDictationModal: React.FC<VoiceDictationModalProps> = ({
   const [selectedLanguage, setSelectedLanguage] = useState<'de-DE' | 'en-US' | 'fr-FR' | 'es-ES'>('de-DE');
   const [copied, setCopied] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [infoMsg, setInfoMsg] = useState<string | null>(null);
 
   const activeSessionRef = useRef<ActiveDictationSession | null>(null);
   const timerRef = useRef<any>(null);
@@ -68,6 +71,7 @@ export const VoiceDictationModal: React.FC<VoiceDictationModalProps> = ({
 
   const startRecording = useCallback(async () => {
     setErrorMsg(null);
+    setInfoMsg(null);
     if (!isSpeechRecognitionSupported()) {
       setErrorMsg('Mikrofonzugriff oder Spracherkennung wird von diesem Browser leider nicht unterstützt.');
       return;
@@ -111,6 +115,7 @@ export const VoiceDictationModal: React.FC<VoiceDictationModalProps> = ({
     if (isOpen) {
       setTranscript(initialText);
       setErrorMsg(null);
+      setInfoMsg(null);
       setRecordingSeconds(0);
     } else {
       if (activeSessionRef.current || isRecording) {
@@ -130,6 +135,14 @@ export const VoiceDictationModal: React.FC<VoiceDictationModalProps> = ({
     }
     return () => clearInterval(timerRef.current);
   }, [isRecording]);
+
+  // Automatischer Stopp nach 90s zum Schutz des kostenlosen Whisper-Tageskontingents
+  useEffect(() => {
+    if (isRecording && recordingSeconds >= MAX_RECORDING_SECONDS) {
+      setInfoMsg('Aufnahme nach 90 Sekunden automatisch beendet (Free-Tier-Schutz). Bei Bedarf einfach neu starten.');
+      void stopRecording();
+    }
+  }, [isRecording, recordingSeconds, stopRecording]);
 
   // Tastenkombination ESC zum Schließen
   useEffect(() => {
@@ -236,7 +249,7 @@ export const VoiceDictationModal: React.FC<VoiceDictationModalProps> = ({
               {isRecording && (
                 <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-50 border border-rose-200 text-rose-700 font-mono text-xs font-bold animate-pulse">
                   <span className="w-2 h-2 rounded-full bg-rose-600" />
-                  <span>{formatTimer(recordingSeconds)}</span>
+                  <span>{formatTimer(recordingSeconds)} / {formatTimer(MAX_RECORDING_SECONDS)}</span>
                 </div>
               )}
             </div>
@@ -287,11 +300,17 @@ export const VoiceDictationModal: React.FC<VoiceDictationModalProps> = ({
             </span>
           </div>
 
-          {/* Fehleranzeige */}
+          {/* Fehleranzeige / Hinweis */}
           {errorMsg && (
             <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
               <span>{errorMsg}</span>
+            </div>
+          )}
+          {infoMsg && (
+            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{infoMsg}</span>
             </div>
           )}
 
