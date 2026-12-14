@@ -2,10 +2,40 @@ import { ChangelogRelease } from '../types/requestTypes';
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
   {
+    version: '3.15.0',
+    title: 'Neue Unterrichts-App: Digitales Arbeitsheft „Das Grundgesetz“ (Sozialkunde Kl. 8) mit Cloud-Login & Bepunktung',
+    date: '14. Dezember 2026',
+    isLatest: true,
+    highlight: 'Das neue „Digitale Arbeitsheft: Das Grundgesetz“ (https://ggheft.vercel.app/) ergänzt das App-Portal unter „Schüler & Unterricht“ sowie „Lehrerzimmer & Kollegium“: Die 1:1-digitale Grundgesetzmappe für Klasse 8 (Thüringen) bietet 12 Einheiten, Methoden & 5-Karten-Portfolio, asynchrones Weiterarbeiten per Schüler-Kürzel in Firebase sowie ein Lehrer-Dashboard mit Live-Kapitelfreigabe, Bepunktung und CSV-Export.',
+    items: [
+      {
+        id: 'cl-3150-1',
+        type: 'neu',
+        title: 'Grundgesetz-Arbeitsheft im Portal & QR-Zugang (ggheft.vercel.app)',
+        description: 'Alle 12 Unterrichtseinheiten (Art. 1–5, 8, 20, 21, 38, 79 GG), Grundrechte-Detektiv, Vier-Ecken-Methode, Mini-Gericht, Grundgesetz-Bingo, 5-Karten-Portfolio und Kompass-Zuordnung inklusive Formulierungshilfen & Wortspeicher.',
+        badge: 'Sozialkunde Kl. 8'
+      },
+      {
+        id: 'cl-3150-2',
+        type: 'neu',
+        title: 'Niedrigschwelliger Schüler-Kürzel-Login & Firebase-Cloud-Sync',
+        description: 'Schülerinnen und Schüler erstellen ein 4-stelliges Kürzel (z. B. LMUE), setzen ihre Mappe geräteübergreifend asynchron fort und geben geteilte Schul-iPads per Abmelden-Button sauber wieder frei.',
+        badge: 'Kürzel-Login & Cloud'
+      },
+      {
+        id: 'cl-3150-3',
+        type: 'neu',
+        title: 'Lehrer-Dashboard mit Live-Kapitelfreigabe, Bepunktung & CSV-Export',
+        description: 'Lehrkräfte schalten Kapitel zentral in Echtzeit frei, lesen Ausarbeitungen kapitelweise nach Aufgaben geordnet, vergeben Punkte samt Feedback pro Kapitel und exportieren die Klassenübersicht als CSV.',
+        badge: 'Bepunktung & Cockpit'
+      }
+    ]
+  },
+  {
     version: '3.14.0',
     title: 'Neues Unterrichtswerkzeug: Fokus-Video (YouTube-Unterrichtsplayer mit Pause-Fragen & KI-Vorbereitung)',
     date: '10. Dezember 2026',
-    isLatest: true,
+    isLatest: false,
     highlight: 'Mit „Fokus-Video“ (#fokus-video in der Navigationsleiste und als Widget auf der Digitalen Tafel) bereiten Lehrkräfte YouTube-Erklärvideos gezielt und ablenkungsfrei für den Unterricht auf: inklusive Start-/Endzeit-Ausschnitt, Vorab-, Pause- und Abschlussimpulsen, Google-Gemini-KI-Vorschlägen auf Basis von Videokapiteln & Transkript sowie direkter QR-Freigabe für Schülerinnen und Schüler.',
     items: [
       {

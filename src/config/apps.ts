@@ -794,6 +794,42 @@ export const SCHOOL_APPS: SchoolApp[] = [
     ]
   },
   {
+    id: "grundgesetzmappe",
+    title: "Digitales Arbeitsheft: Das Grundgesetz (Kl. 8)",
+    shortTitle: "Grundgesetz-Heft",
+    subtitle: "12 Einheiten, Methoden & Portfolio, Kürzel-Login & Lehrer-Bepunktung",
+    description: "Interaktive digitale Fassung des Arbeitsheftes ‚Das Grundgesetz – Demokratie, Freiheit und Rechte‘ für Sozialkunde Klasse 8 (Thüringen): 12 aufeinander aufbauende Unterrichtseinheiten (Art. 1–5, 8, 20, 21, 38, 79 GG), Grundrechte-Detektiv, Vier-Ecken-Methode, Mini-Gericht, Grundgesetz-Bingo, 5-Karten-Portfolio und Kompass-Check. Mit niedrigschwelligem Schüler-Kürzel-Login (z. B. LMUE) für asynchrones Weiterarbeiten auf geteilten Schul-iPads, Formulierungshilfen, zentraler Kapitel-Live-Freigabe sowie Lehrer-Dashboard mit Bepunktung, Rückmeldung und CSV-Export.",
+    url: "https://ggheft.vercel.app/",
+    category: "unterricht",
+    categories: ["unterricht", "kollegium"],
+    badge: "Neu: Sozialkunde Kl. 8",
+    badgeColor: "teal",
+    icon: "Scale",
+    tags: [
+      "Grundgesetz",
+      "Sozialkunde",
+      "Klasse 8",
+      "Thüringen",
+      "Demokratie",
+      "Grundrechte",
+      "Arbeitsheft",
+      "Portfolio",
+      "Kürzel-Login",
+      "Bepunktung",
+      "Cloud-Sync",
+      "QR-Code"
+    ],
+    isFeaturedStudentQr: true,
+    offlineReady: true,
+    privacyBadge: "DSGVO & Cloud-Sync",
+    pedagogicalValue: "Ermöglicht selbstständiges, differenziertes und asynchrones Arbeiten am Grundgesetz (inkl. Satzstartern und Wortspeicher) bei voller Übersicht, Live-Kapitelfreigabe und individueller Bepunktung für die Lehrkraft.",
+    quickGuide: [
+      "App am Smartboard oder per QR-Code unter ggheft.vercel.app auf Schüler-iPads öffnen.",
+      "Schüler legen einmalig ihr 4-stelliges Kürzel an (z. B. LMUE), arbeiten asynchron weiter und melden sich am Stundenende für das nächste Kind ab.",
+      "Lehrkräfte schalten im Lehrer-Dashboard Kapitel live frei, sehen Lernstände und Formulierungshilfen ein, vergeben Punkte pro Kapitel und exportieren die Übersicht als CSV."
+    ]
+  },
+  {
     id: "gamedesign-werkstatt",
     title: "HBS Game Design Werkstatt (KI-Promptlabor)",
     shortTitle: "HBS Game Design",
