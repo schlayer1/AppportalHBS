@@ -2,10 +2,33 @@ import { ChangelogRelease } from '../types/requestTypes';
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
   {
+    version: '3.16.0',
+    title: 'Neue Link-Kachel im App-Portal: Lozis World (220+ kostenlose Lernspiele für Kl. 5–10)',
+    date: '15. Dezember 2026',
+    isLatest: true,
+    highlight: 'Mit „Lozis World“ (https://lozis.world/kostenlos/) steht im App-Portal unter „Schüler & Unterricht“ sowie „Lehrerzimmer & Kollegium“ eine neue Link-Kachel mit über 220 kostenlosen, anmeldefreien Browser-Lernabenteuern für Klasse 5–10 bereit – inklusive Fachfilter, QR-Direktstart für Schüler-iPads und PDF-Begleitmaterial.',
+    items: [
+      {
+        id: 'cl-3160-1',
+        type: 'neu',
+        title: 'Lozis World im App-Portal & Schüler-QR-Zugang verlinkt',
+        description: 'Direkter Einstieg auf über 220 kostenlose Lernspiele für Mathematik, Geschichte, Geographie, Biologie, Physik, Englisch, Informatik & Medienbildung, NwT, WBS und AES ohne Login.',
+        badge: '220+ Lernspiele'
+      },
+      {
+        id: 'cl-3160-2',
+        type: 'neu',
+        title: 'Suche & Kategorien im Portal erweitert',
+        description: 'Die Kachel ist über „Schüler & Unterricht“, „Lehrerzimmer & Kollegium“, die Schnellsuche (auch über „Lozys World“) sowie per Portal-QR-Code direkt erreichbar.',
+        badge: 'Unterricht & Kollegium'
+      }
+    ]
+  },
+  {
     version: '3.15.0',
     title: 'Neue Unterrichts-App: Digitales Arbeitsheft „Das Grundgesetz“ (Sozialkunde Kl. 8) mit Cloud-Login & Bepunktung',
     date: '14. Dezember 2026',
-    isLatest: true,
+    isLatest: false,
     highlight: 'Das neue „Digitale Arbeitsheft: Das Grundgesetz“ (https://ggheft.vercel.app/) ergänzt das App-Portal unter „Schüler & Unterricht“ sowie „Lehrerzimmer & Kollegium“: Die 1:1-digitale Grundgesetzmappe für Klasse 8 (Thüringen) bietet 12 Einheiten, Methoden & 5-Karten-Portfolio, asynchrones Weiterarbeiten per Schüler-Kürzel in Firebase sowie ein Lehrer-Dashboard mit Live-Kapitelfreigabe, Bepunktung und CSV-Export.',
     items: [
       {

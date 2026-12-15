@@ -862,6 +862,46 @@ export const SCHOOL_APPS: SchoolApp[] = [
     ]
   },
   {
+    id: "lozis-world",
+    title: "Lozis World (Kostenlose Lernspiele)",
+    shortTitle: "Lozis World",
+    subtitle: "220+ interaktive Lernabenteuer für Klasse 5–10 (ohne Anmeldung)",
+    description: "Umfangreiche Sammlung von über 220 kostenlosen, direkt im Browser spielbaren Lernspielen für die Klassenstufen 5–10 – unter anderem für Mathematik, Geschichte, Geographie, Biologie, Physik, Englisch, Informatik & Medienbildung, NwT, WBS und AES. Jedes Lernabenteuer startet ohne Schüler-Login per Direktlink oder QR-Code auf iPads und bietet häufig passendes PDF-Begleitmaterial mit Lösungen.",
+    url: "https://lozis.world/kostenlos/",
+    category: "unterricht",
+    categories: ["unterricht", "kollegium"],
+    badge: "220+ Gratis-Spiele",
+    badgeColor: "amber",
+    icon: "Gamepad2",
+    tags: [
+      "Lozis World",
+      "Lozys World",
+      "Lernspiele",
+      "Lernabenteuer",
+      "Mathematik",
+      "Geschichte",
+      "Geographie",
+      "Biologie",
+      "Physik",
+      "Englisch",
+      "Informatik",
+      "Klasse 5-10",
+      "QR-Code",
+      "PDF-Begleitmaterial",
+      "Kostenlos",
+      "Ohne Login"
+    ],
+    isFeaturedStudentQr: true,
+    offlineReady: false,
+    privacyBadge: "Kostenlos & Ohne Login",
+    pedagogicalValue: "Ermöglicht sofort einsetzbare, motivierende Übungs- und Erkundungsphasen sowie Vertretungsstunden in vielen Fächern der Klassen 5–10 – komplett ohne Registrierung und mit passenden PDF-Arbeitsblättern.",
+    quickGuide: [
+      "Auf lozis.world/kostenlos/ nach Fach (z. B. Mathe, Geschichte, Geographie, Biologie, Englisch) und Klassenstufe filtern.",
+      "Gewünschtes Lernabenteuer am Smartboard öffnen oder direkt den dort angezeigten QR-Code bzw. Direktlink für Schüler-iPads freigeben.",
+      "Optional das zugehörige PDF-Begleitmaterial für die Ergebnissicherung herunterladen."
+    ]
+  },
+  {
     id: "tinywow",
     title: "TinyWow (Online-Werkzeuge)",
     shortTitle: "TinyWow",
