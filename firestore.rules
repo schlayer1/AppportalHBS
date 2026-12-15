@@ -251,6 +251,38 @@ rules_version = '2';
 //   - expiresAt (required number: > createdAt && <= createdAt + 21660000; max ~6h TTL)
 //   - expireAtTs? (optional timestamp or null)
 //
+// Collection: hbs_geotools_rooms/{roomCode} (HBS Geotools – Ephemeral QR Classrooms)
+//   Document ID: ^[A-Z2-9]{6}$
+//   - code (immutable string 6, == roomCode)
+//   - mode (immutable string: 'stadtlandfluss' | 'laender')
+//   - hostId (immutable string 1..128)
+//   - status (required string: 'lobby' | 'playing' | 'review' | 'finished')
+//   - round (required int 0..100)
+//   - letter? (optional string <= 10 or null)
+//   - categories (required list, size <= 30)
+//   - quizMode? (optional string <= 60 or null)
+//   - durationSec (required int 10..3600)
+//   - roundStartedAt? (optional number >= 0 or null)
+//   - stopTriggeredBy? (optional string <= 128 or null)
+//   - stopDeadlineAt? (optional number >= 0 or null)
+//   - players (required map, size <= 60)
+//   - roundPoints? (optional map, size <= 2000 or null)
+//   - createdAt (immutable number >= 0)
+//   - updatedAt (required number >= 0)
+//   - expiresAt (required number: > request.time.toMillis() && <= request.time.toMillis() + 25200000; max ~7h TTL buffer)
+//
+// Collection: hbs_geotools_scores/{scoreId} (HBS Geotools – Class Highscores, create-only)
+//   Document ID: ^(dartpfeil|laender)_[0-9]+_[a-z0-9]{4,8}$
+//   - id (required string 10..64, == scoreId)
+//   - tool (required string: 'dartpfeil' | 'laender')
+//   - mode (required string 1..60)
+//   - name (required string 1..32)
+//   - score (required number 0..100000)
+//   - avgKm? (optional number 0..50000 or null)
+//   - placesCount (required int 0..300)
+//   - createdAt (required number >= 0)
+//   - expiresAt (required number: > request.time.toMillis() && <= request.time.toMillis() + 2678400000; max 31 days)
+//
 // ===============================================================
 
 service cloud.firestore {
@@ -1617,6 +1649,98 @@ service cloud.firestore {
     }
 
     // ===============================================================
+    // Domain Validators: HBS Geotools – QR Rooms & Class Highscores
+    // ===============================================================
+
+    function geotoolsRoomAllowedFields() {
+      return [
+        'code', 'mode', 'hostId', 'status', 'round', 'letter', 'categories',
+        'quizMode', 'durationSec', 'roundStartedAt', 'stopTriggeredBy',
+        'stopDeadlineAt', 'players', 'roundPoints', 'createdAt', 'updatedAt',
+        'expiresAt'
+      ];
+    }
+
+    function geotoolsRoomRequiredFields() {
+      return [
+        'code', 'mode', 'hostId', 'status', 'round', 'categories',
+        'durationSec', 'players', 'createdAt', 'updatedAt', 'expiresAt'
+      ];
+    }
+
+    function isValidGeotoolsRoomFields(data, roomCode) {
+      return roomCode.matches('^[A-Z2-9]{6}$') &&
+             reqStr(data, 'code', 6, 6) && data.code == roomCode &&
+             (data.mode is string && data.mode in ['stadtlandfluss', 'laender']) &&
+             reqStr(data, 'hostId', 1, 128) &&
+             (data.status is string && data.status in ['lobby', 'playing', 'review', 'finished']) &&
+             (data.round is int && data.round >= 0 && data.round <= 100) &&
+             optStr(data, 'letter', 10) &&
+             (data.categories is list && data.categories.size() <= 30) &&
+             optStr(data, 'quizMode', 60) &&
+             (data.durationSec is int && data.durationSec >= 10 && data.durationSec <= 3600) &&
+             optNumRange(data, 'roundStartedAt', 0, 9999999999999) &&
+             optStr(data, 'stopTriggeredBy', 128) &&
+             optNumRange(data, 'stopDeadlineAt', 0, 9999999999999) &&
+             (data.players is map && data.players.size() <= 60) &&
+             optMap(data, 'roundPoints', 2000) &&
+             (data.createdAt is number && data.createdAt >= 0) &&
+             (data.updatedAt is number && data.updatedAt >= 0) &&
+             (data.expiresAt is number &&
+              data.expiresAt > request.time.toMillis() &&
+              data.expiresAt <= request.time.toMillis() + 25200000);
+    }
+
+    function isValidGeotoolsRoomCreate(data, roomCode) {
+      return data.keys().size() <= 17 &&
+             hasOnlyAllowedFields(geotoolsRoomAllowedFields()) &&
+             hasRequiredFields(geotoolsRoomRequiredFields()) &&
+             isValidGeotoolsRoomFields(data, roomCode);
+    }
+
+    function isValidGeotoolsRoomUpdate(data, roomCode) {
+      return hasOnlyAllowedFields(geotoolsRoomAllowedFields()) &&
+             hasRequiredFields(geotoolsRoomRequiredFields()) &&
+             data.code == resource.data.code &&
+             data.mode == resource.data.mode &&
+             data.hostId == resource.data.hostId &&
+             data.createdAt == resource.data.createdAt &&
+             isValidGeotoolsRoomFields(data, roomCode);
+    }
+
+    function geotoolsScoreAllowedFields() {
+      return [
+        'id', 'tool', 'mode', 'name', 'score', 'avgKm', 'placesCount',
+        'createdAt', 'expiresAt'
+      ];
+    }
+
+    function geotoolsScoreRequiredFields() {
+      return [
+        'id', 'tool', 'mode', 'name', 'score', 'placesCount',
+        'createdAt', 'expiresAt'
+      ];
+    }
+
+    function isValidGeotoolsScoreCreate(data, scoreId) {
+      return scoreId.matches('^(dartpfeil|laender)_[0-9]+_[a-z0-9]{4,8}$') &&
+             data.keys().size() <= 9 &&
+             hasOnlyAllowedFields(geotoolsScoreAllowedFields()) &&
+             hasRequiredFields(geotoolsScoreRequiredFields()) &&
+             reqStr(data, 'id', 10, 64) && data.id == scoreId &&
+             (data.tool is string && data.tool in ['dartpfeil', 'laender']) &&
+             reqStr(data, 'mode', 1, 60) &&
+             reqStr(data, 'name', 1, 32) &&
+             (data.score is number && data.score >= 0 && data.score <= 100000) &&
+             optNumRange(data, 'avgKm', 0, 50000) &&
+             (data.placesCount is int && data.placesCount >= 0 && data.placesCount <= 300) &&
+             (data.createdAt is number && data.createdAt >= 0) &&
+             (data.expiresAt is number &&
+              data.expiresAt > request.time.toMillis() &&
+              data.expiresAt <= request.time.toMillis() + 2678400000);
+    }
+
+    // ===============================================================
     // Collection Rules
     // ===============================================================
 
@@ -1877,6 +2001,21 @@ service cloud.firestore {
       allow create: if isValidFirstFiveSessionCreate(request.resource.data, code);
       allow update: if isValidFirstFiveSessionUpdate(request.resource.data, code);
       allow delete: if code is string && code.size() >= 4 && code.size() <= 10;
+    }
+
+    // HBS Geotools: Ephemere QR-Klassenraeume (max ~7h TTL-Puffer)
+    match /hbs_geotools_rooms/{roomCode} {
+      allow read: if true;
+      allow create: if isValidGeotoolsRoomCreate(request.resource.data, roomCode);
+      allow update: if isValidGeotoolsRoomUpdate(request.resource.data, roomCode);
+      allow delete: if roomCode.matches('^[A-Z2-9]{6}$');
+    }
+
+    // HBS Geotools: Klassen-Bestenlisten (immutable, max 31 Tage TTL)
+    match /hbs_geotools_scores/{scoreId} {
+      allow read: if true;
+      allow create: if isValidGeotoolsScoreCreate(request.resource.data, scoreId);
+      allow update, delete: if false;
     }
 
     // Default Deny: alle nicht gelisteten & eingestellten Collections (z. B. alter Kalender) sperren

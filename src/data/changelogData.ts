@@ -2,10 +2,40 @@ import { ChangelogRelease } from '../types/requestTypes';
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
   {
+    version: '3.18.0',
+    title: 'Neue Erdkunde-Suite im Portal: HBS Geotools – Interaktives Erdkunde-Labor (11 Module & 3D)',
+    date: '15. Dezember 2026',
+    isLatest: true,
+    highlight: 'Mit „HBS Geotools“ (https://geotools-hbs.vercel.app/) steht ab sofort eine vollständige Erdkunde-App im HBS-Skyline-Design mit allen 11 interaktiven Modellen, Three.js-3D-Globus & -Schalenmodell, Station Kahla/Jena, Kategorie „HBS Kahla“ sowie flüchtigen QR-Klassenräumen (6h TTL) für Unterricht & Schüler-iPads bereit.',
+    items: [
+      {
+        id: 'cl-3180-1',
+        type: 'neu',
+        title: 'Alle 11 Erdkunde-Tools inklusive Three.js 3D-Modelle & Illustrationen',
+        description: 'Umfasst Plattentektonik (Zieh-Canvas, 7 Weltbeispiele & 3D-Schalenmodell), 3D-Gradnetz-Globus (inkl. Tag/Nacht & Quiz), Ebbe & Flut (14 Pegel & 3D-Mondbahn), Schild-/Schichtvulkan, Wetterlandschaft (inkl. Drachenflug-Check) und die 6-Schritte-Alpen-Muschel-Animation.',
+        badge: '3D & Simulation'
+      },
+      {
+        id: 'cl-3180-2',
+        type: 'neu',
+        title: 'Klimadiagramm-Werkstatt & 12-Schritte-Auswertung mit Kahla/Jena',
+        description: 'Normgerechte Walter-Lieth-Diagramme (1:2-Skala, 100-mm-Stauchung) inklusive lokaler Station „Kahla / Jena (Thüringen)“, Diagramm-Fokus pro Auswertungsschritt sowie JPG-, Text- und A4-Druckexport.',
+        badge: 'Thüringen-Bezug'
+      },
+      {
+        id: 'cl-3180-3',
+        type: 'neu',
+        title: 'Dartpfeil-Atlas, Stadt Land Fluss & Alle Länder dieser Erde (QR-Klassenräume)',
+        description: '100 % offline im Solo-/Tafelmodus sowie optionale flüchtige QR-Klassenräume (max. 6h TTL, sofortiges Löschen beim Beenden) und direkte Portal-Shortcuts zu jedem der 11 Tools.',
+        badge: 'QR-Multiplayer'
+      }
+    ]
+  },
+  {
     version: '3.17.0',
     title: 'Neue Smartboard-App im Portal: HBS FirstFive – Warm-ups & Interactives (33 Vorlagen & Handy-QR)',
     date: '15. Dezember 2026',
-    isLatest: true,
+    isLatest: false,
     highlight: 'Mit „HBS FirstFive“ (https://firstfive-hbs.vercel.app/) steht ab sofort eine vollständige Warm-up- und Unterrichtseinstiegs-Suite mit 33 Interactives (28 Spiel- & Ritualmechaniken), 6 Theme-Paketen, Englisch-/Deutsch-Umschaltung, Gemini-Vokabel-OCR und flüchtiger QR-Handy-Fernbedienung bereit.',
     items: [
       {
