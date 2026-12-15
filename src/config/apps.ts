@@ -902,6 +902,42 @@ export const SCHOOL_APPS: SchoolApp[] = [
     ]
   },
   {
+    id: "firstfive-hbs",
+    title: "HBS FirstFive – Warm-ups & Interactives",
+    shortTitle: "HBS FirstFive",
+    subtitle: "33 Tafel-Warm-ups, 28 Spielmechaniken & Handy-Fernbedienung für die ersten 5 Minuten",
+    description: "Interaktive Warm-up- und Unterrichtseinstiegs-Suite für das Smartboard mit allen 33 HBS-Interactives (Fly Swatter, Balloon Twister, Factory Sorter, Hangman, Word Hunt, Tug of War, Today-Kalender, Wetterbericht, Arbeitsphasen-Timer, Geburtstage u. v. m.) in 6 Design-Paketen. Englisch-Originalmodus (1:1) sowie Deutsch-/Alle-Fächer-Modus umschaltbar, inklusive Gemini-Vokabelscanner per Buchfoto/PDF, HBS-PIN-Speicherung für Klassen & Decks sowie flüchtiger QR-Handy-Fernbedienung (automatische Löschung nach Session-Ende bzw. 6h TTL).",
+    url: "https://firstfive-hbs.vercel.app/",
+    category: "kollegium",
+    categories: ["kollegium", "unterricht"],
+    badge: "Neu: 33 Interactives",
+    badgeColor: "teal",
+    icon: "Sparkles",
+    tags: [
+      "FirstFive",
+      "Warm-ups",
+      "Unterrichtseinstieg",
+      "Englisch",
+      "Deutsch",
+      "Smartboard",
+      "QR-Fernbedienung",
+      "Vokabelspiele",
+      "Fly Swatter",
+      "Word Hunt",
+      "Timer",
+      "Gemini OCR"
+    ],
+    isFeaturedStudentQr: false,
+    offlineReady: true,
+    privacyBadge: "Flüchtige Spielsessions (6h TTL)",
+    pedagogicalValue: "Aktiviert die gesamte Klasse in den ersten fünf Unterrichtsminuten durch spielerische Wortschatz-, Sprech-, Quiz- und Struktur-Rituale am Smartboard – steuerbar vom Lehrer-Smartphone inklusive geheimer Lösungskarte.",
+    quickGuide: [
+      "Klasse und gewünschtes Deck im Studio wählen (optional mit 4-stelliger HBS-PIN dauerhaft speichern) oder per Buchfoto/PDF neue Begriffe scannen.",
+      "Über 'Solo am Board' sofort ohne Datenbank-Schreibvorgänge starten oder via 'Board + Handy-QR' den 6-stelligen QR-Code mit dem Smartphone als Fernbedienung koppeln.",
+      "Am Ende auf 'Beenden' tippen – die flüchtige Live-Session wird sofort und rückstandsfrei gelöscht."
+    ]
+  },
+  {
     id: "tinywow",
     title: "TinyWow (Online-Werkzeuge)",
     shortTitle: "TinyWow",

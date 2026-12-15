@@ -191,6 +191,66 @@ rules_version = '2';
 //   - createdAt (immutable number >= 0)
 //   - updatedAt (required number >= 0)
 //
+// Collection: hbs_firstfive_classes/{classId} (HBS FirstFive – Warm-ups & Interactives)
+//   Document ID: 1..80 chars
+//   - id (immutable string 1..80, == classId)
+//   - teacherId (immutable string 1..80)
+//   - name (required string 1..100)
+//   - grade (required number 1..13)
+//   - subject (required string 0..60)
+//   - languageMode (required string: 'en' | 'de')
+//   - themePack (required string 1..40)
+//   - activeUnitId (required string 0..80)
+//   - equipment (required list, size <= 40)
+//   - roster (required list, size <= 60)
+//   - updatedAt (required number >= 0)
+//   - createdAt? (optional immutable number >= 0)
+//
+// Collection: hbs_firstfive_vocab/{unitId} (HBS FirstFive – Warm-ups & Interactives)
+//   Document ID: 1..80 chars
+//   - id (immutable string 1..80, == unitId)
+//   - teacherId (immutable string 1..80)
+//   - classId (required string 0..80)
+//   - title (required string 1..120)
+//   - subject (required string 0..60)
+//   - language (required string: 'en' | 'de')
+//   - items (required list, size <= 250)
+//   - updatedAt (required number >= 0)
+//   - createdAt? (optional immutable number >= 0)
+//
+// Collection: hbs_firstfive_decks/{deckId} (HBS FirstFive – Warm-ups & Interactives)
+//   Document ID: 1..80 chars
+//   - id (immutable string 1..80, == deckId)
+//   - teacherId (immutable string 1..80)
+//   - classId (required string 0..80)
+//   - title (required string 1..120)
+//   - slides (required list, size <= 50)
+//   - updatedAt (required number >= 0)
+//   - createdAt? (optional immutable number >= 0)
+//
+// Collection: hbs_firstfive_sessions/{code} (HBS FirstFive – Ephemeral Live Sessions)
+//   Document ID: 4..10 chars
+//   - code (immutable string 4..10, == code)
+//   - status (required string: 'waiting' | 'active' | 'ended')
+//   - teacherId (immutable string 0..80)
+//   - teacherName (required string 0..100)
+//   - className (required string 0..100)
+//   - themePack (required string 1..40)
+//   - languageMode (required string: 'en' | 'de')
+//   - deck? (optional map <= 30 or null)
+//   - vocabItems (required list, size <= 250)
+//   - roster (required list, size <= 60)
+//   - equipment (required list, size <= 40)
+//   - activeSlideIndex (required number 0..100)
+//   - soundEnabled (required bool)
+//   - scoreState (required map, size <= 100)
+//   - command? (optional map <= 20 or null)
+//   - remoteMeta? (optional map <= 20 or null)
+//   - createdAt (immutable number >= 0)
+//   - updatedAt (required number >= 0)
+//   - expiresAt (required number: > createdAt && <= createdAt + 21660000; max ~6h TTL)
+//   - expireAtTs? (optional timestamp or null)
+//
 // ===============================================================
 
 service cloud.firestore {
@@ -1356,6 +1416,207 @@ service cloud.firestore {
     }
 
     // ===============================================================
+    // Domain Validators: HBS FirstFive – Warm-ups & Interactives
+    // ===============================================================
+
+    function firstFiveClassAllowedFields() {
+      return [
+        'id', 'teacherId', 'name', 'grade', 'subject', 'languageMode',
+        'themePack', 'activeUnitId', 'equipment', 'roster',
+        'createdAt', 'updatedAt'
+      ];
+    }
+
+    function firstFiveClassRequiredFields() {
+      return [
+        'id', 'teacherId', 'name', 'grade', 'subject', 'languageMode',
+        'themePack', 'activeUnitId', 'equipment', 'roster', 'updatedAt'
+      ];
+    }
+
+    function isValidFirstFiveClassFields(data, classId) {
+      return (classId is string && classId.size() >= 1 && classId.size() <= 80) &&
+             reqStr(data, 'id', 1, 80) && data.id == classId &&
+             reqStr(data, 'teacherId', 1, 80) &&
+             reqStr(data, 'name', 1, 100) &&
+             (data.grade is number && data.grade >= 1 && data.grade <= 13) &&
+             reqStr(data, 'subject', 0, 60) &&
+             (data.languageMode is string && data.languageMode in ['en', 'de']) &&
+             reqStr(data, 'themePack', 1, 40) &&
+             reqStr(data, 'activeUnitId', 0, 80) &&
+             (data.equipment is list && data.equipment.size() <= 40) &&
+             (data.roster is list && data.roster.size() <= 60) &&
+             (data.updatedAt is number && data.updatedAt >= 0) &&
+             (!('createdAt' in data) || data.createdAt == null || (data.createdAt is number && data.createdAt >= 0));
+    }
+
+    function isValidFirstFiveClassCreate(data, classId) {
+      return data.keys().size() <= 12 &&
+             hasOnlyAllowedFields(firstFiveClassAllowedFields()) &&
+             hasRequiredFields(firstFiveClassRequiredFields()) &&
+             isValidFirstFiveClassFields(data, classId);
+    }
+
+    function isValidFirstFiveClassUpdate(data, classId) {
+      return hasOnlyAllowedFields(firstFiveClassAllowedFields()) &&
+             hasRequiredFields(firstFiveClassRequiredFields()) &&
+             data.id == resource.data.id &&
+             data.teacherId == resource.data.teacherId &&
+             (!('createdAt' in resource.data) || (('createdAt' in data) && data.createdAt == resource.data.createdAt)) &&
+             isValidFirstFiveClassFields(data, classId);
+    }
+
+    function firstFiveVocabAllowedFields() {
+      return [
+        'id', 'teacherId', 'classId', 'title', 'subject', 'language',
+        'items', 'createdAt', 'updatedAt'
+      ];
+    }
+
+    function firstFiveVocabRequiredFields() {
+      return [
+        'id', 'teacherId', 'classId', 'title', 'subject', 'language',
+        'items', 'updatedAt'
+      ];
+    }
+
+    function isValidFirstFiveVocabFields(data, unitId) {
+      return (unitId is string && unitId.size() >= 1 && unitId.size() <= 80) &&
+             reqStr(data, 'id', 1, 80) && data.id == unitId &&
+             reqStr(data, 'teacherId', 1, 80) &&
+             reqStr(data, 'classId', 0, 80) &&
+             reqStr(data, 'title', 1, 120) &&
+             reqStr(data, 'subject', 0, 60) &&
+             (data.language is string && data.language in ['en', 'de']) &&
+             (data.items is list && data.items.size() <= 250) &&
+             (data.updatedAt is number && data.updatedAt >= 0) &&
+             (!('createdAt' in data) || data.createdAt == null || (data.createdAt is number && data.createdAt >= 0));
+    }
+
+    function isValidFirstFiveVocabCreate(data, unitId) {
+      return data.keys().size() <= 9 &&
+             hasOnlyAllowedFields(firstFiveVocabAllowedFields()) &&
+             hasRequiredFields(firstFiveVocabRequiredFields()) &&
+             isValidFirstFiveVocabFields(data, unitId);
+    }
+
+    function isValidFirstFiveVocabUpdate(data, unitId) {
+      return hasOnlyAllowedFields(firstFiveVocabAllowedFields()) &&
+             hasRequiredFields(firstFiveVocabRequiredFields()) &&
+             data.id == resource.data.id &&
+             data.teacherId == resource.data.teacherId &&
+             (!('createdAt' in resource.data) || (('createdAt' in data) && data.createdAt == resource.data.createdAt)) &&
+             isValidFirstFiveVocabFields(data, unitId);
+    }
+
+    function firstFiveDeckAllowedFields() {
+      return [
+        'id', 'teacherId', 'classId', 'title', 'slides',
+        'createdAt', 'updatedAt'
+      ];
+    }
+
+    function firstFiveDeckRequiredFields() {
+      return [
+        'id', 'teacherId', 'classId', 'title', 'slides', 'updatedAt'
+      ];
+    }
+
+    function isValidFirstFiveDeckFields(data, deckId) {
+      return (deckId is string && deckId.size() >= 1 && deckId.size() <= 80) &&
+             reqStr(data, 'id', 1, 80) && data.id == deckId &&
+             reqStr(data, 'teacherId', 1, 80) &&
+             reqStr(data, 'classId', 0, 80) &&
+             reqStr(data, 'title', 1, 120) &&
+             (data.slides is list && data.slides.size() <= 50) &&
+             (data.updatedAt is number && data.updatedAt >= 0) &&
+             (!('createdAt' in data) || data.createdAt == null || (data.createdAt is number && data.createdAt >= 0));
+    }
+
+    function isValidFirstFiveDeckCreate(data, deckId) {
+      return data.keys().size() <= 7 &&
+             hasOnlyAllowedFields(firstFiveDeckAllowedFields()) &&
+             hasRequiredFields(firstFiveDeckRequiredFields()) &&
+             isValidFirstFiveDeckFields(data, deckId);
+    }
+
+    function isValidFirstFiveDeckUpdate(data, deckId) {
+      return hasOnlyAllowedFields(firstFiveDeckAllowedFields()) &&
+             hasRequiredFields(firstFiveDeckRequiredFields()) &&
+             data.id == resource.data.id &&
+             data.teacherId == resource.data.teacherId &&
+             (!('createdAt' in resource.data) || (('createdAt' in data) && data.createdAt == resource.data.createdAt)) &&
+             isValidFirstFiveDeckFields(data, deckId);
+    }
+
+    function firstFiveSessionAllowedFields() {
+      return [
+        'code', 'status', 'teacherId', 'teacherName', 'className',
+        'themePack', 'languageMode', 'deck', 'vocabItems', 'roster',
+        'equipment', 'activeSlideIndex', 'soundEnabled', 'scoreState',
+        'command', 'remoteMeta', 'createdAt', 'updatedAt', 'expiresAt',
+        'expireAtTs'
+      ];
+    }
+
+    function firstFiveSessionRequiredFields() {
+      return [
+        'code', 'status', 'teacherId', 'teacherName', 'className',
+        'themePack', 'languageMode', 'vocabItems', 'roster',
+        'equipment', 'activeSlideIndex', 'soundEnabled', 'scoreState',
+        'createdAt', 'updatedAt', 'expiresAt'
+      ];
+    }
+
+    function isValidFirstFiveSessionDeck(deck) {
+      return deck == null ||
+             (deck is map &&
+              deck.size() <= 30 &&
+              (!('title' in deck) || (deck.title is string && deck.title.size() <= 120)) &&
+              (!('slides' in deck) || (deck.slides is list && deck.slides.size() <= 50)));
+    }
+
+    function isValidFirstFiveSessionFields(data, code) {
+      return (code is string && code.size() >= 4 && code.size() <= 10) &&
+             reqStr(data, 'code', 4, 10) && data.code == code &&
+             (data.status is string && data.status in ['waiting', 'active', 'ended']) &&
+             reqStr(data, 'teacherId', 0, 80) &&
+             reqStr(data, 'teacherName', 0, 100) &&
+             reqStr(data, 'className', 0, 100) &&
+             reqStr(data, 'themePack', 1, 40) &&
+             (data.languageMode is string && data.languageMode in ['en', 'de']) &&
+             (!('deck' in data) || isValidFirstFiveSessionDeck(data.deck)) &&
+             (data.vocabItems is list && data.vocabItems.size() <= 250) &&
+             (data.roster is list && data.roster.size() <= 60) &&
+             (data.equipment is list && data.equipment.size() <= 40) &&
+             (data.activeSlideIndex is number && data.activeSlideIndex >= 0 && data.activeSlideIndex <= 100) &&
+             (data.soundEnabled is bool) &&
+             (data.scoreState is map && data.scoreState.size() <= 100) &&
+             optMap(data, 'command', 20) &&
+             optMap(data, 'remoteMeta', 20) &&
+             (data.createdAt is number && data.createdAt >= 0) &&
+             (data.updatedAt is number && data.updatedAt >= 0) &&
+             (data.expiresAt is number && data.expiresAt > data.createdAt && data.expiresAt <= data.createdAt + 21660000) &&
+             (!('expireAtTs' in data) || data.expireAtTs == null || data.expireAtTs is timestamp);
+    }
+
+    function isValidFirstFiveSessionCreate(data, code) {
+      return data.keys().size() <= 20 &&
+             hasOnlyAllowedFields(firstFiveSessionAllowedFields()) &&
+             hasRequiredFields(firstFiveSessionRequiredFields()) &&
+             isValidFirstFiveSessionFields(data, code);
+    }
+
+    function isValidFirstFiveSessionUpdate(data, code) {
+      return hasOnlyAllowedFields(firstFiveSessionAllowedFields()) &&
+             hasRequiredFields(firstFiveSessionRequiredFields()) &&
+             data.code == resource.data.code &&
+             data.teacherId == resource.data.teacherId &&
+             data.createdAt == resource.data.createdAt &&
+             isValidFirstFiveSessionFields(data, code);
+    }
+
+    // ===============================================================
     // Collection Rules
     // ===============================================================
 
@@ -1584,6 +1845,38 @@ service cloud.firestore {
       allow create: if isValidFokusVideoCreate(request.resource.data, videoCode);
       allow update: if isValidFokusVideoUpdate(request.resource.data, videoCode);
       allow delete: if videoCode.matches('^[A-Z0-9]{6}$');
+    }
+
+    // HBS FirstFive – Warm-ups & Interactives: Klassen
+    match /hbs_firstfive_classes/{classId} {
+      allow read: if true;
+      allow create: if isValidFirstFiveClassCreate(request.resource.data, classId);
+      allow update: if isValidFirstFiveClassUpdate(request.resource.data, classId);
+      allow delete: if classId is string && classId.size() >= 1 && classId.size() <= 80;
+    }
+
+    // HBS FirstFive – Warm-ups & Interactives: Vokabel-Einheiten
+    match /hbs_firstfive_vocab/{unitId} {
+      allow read: if true;
+      allow create: if isValidFirstFiveVocabCreate(request.resource.data, unitId);
+      allow update: if isValidFirstFiveVocabUpdate(request.resource.data, unitId);
+      allow delete: if unitId is string && unitId.size() >= 1 && unitId.size() <= 80;
+    }
+
+    // HBS FirstFive – Warm-ups & Interactives: Slide-Decks
+    match /hbs_firstfive_decks/{deckId} {
+      allow read: if true;
+      allow create: if isValidFirstFiveDeckCreate(request.resource.data, deckId);
+      allow update: if isValidFirstFiveDeckUpdate(request.resource.data, deckId);
+      allow delete: if deckId is string && deckId.size() >= 1 && deckId.size() <= 80;
+    }
+
+    // HBS FirstFive – Warm-ups & Interactives: Ephemere Live-Board/Remote-Sessions (max 6h TTL)
+    match /hbs_firstfive_sessions/{code} {
+      allow read: if true;
+      allow create: if isValidFirstFiveSessionCreate(request.resource.data, code);
+      allow update: if isValidFirstFiveSessionUpdate(request.resource.data, code);
+      allow delete: if code is string && code.size() >= 4 && code.size() <= 10;
     }
 
     // Default Deny: alle nicht gelisteten & eingestellten Collections (z. B. alter Kalender) sperren

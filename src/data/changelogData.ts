@@ -2,10 +2,40 @@ import { ChangelogRelease } from '../types/requestTypes';
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
   {
+    version: '3.17.0',
+    title: 'Neue Smartboard-App im Portal: HBS FirstFive – Warm-ups & Interactives (33 Vorlagen & Handy-QR)',
+    date: '15. Dezember 2026',
+    isLatest: true,
+    highlight: 'Mit „HBS FirstFive“ (https://firstfive-hbs.vercel.app/) steht ab sofort eine vollständige Warm-up- und Unterrichtseinstiegs-Suite mit 33 Interactives (28 Spiel- & Ritualmechaniken), 6 Theme-Paketen, Englisch-/Deutsch-Umschaltung, Gemini-Vokabel-OCR und flüchtiger QR-Handy-Fernbedienung bereit.',
+    items: [
+      {
+        id: 'cl-3170-1',
+        type: 'neu',
+        title: 'Alle 33 Interactives & 28 Mechaniken + 6 Design-Pakete',
+        description: 'Enthält Fly Swatter, Balloon Twister, Word Hunt, Word Race, Hangman, Factory Sorter, Tug of War, Today-Kalender, Wetterbericht, Klassen-Check-in, Phasen-Timer, Geheimquiz, Tricky Words und mehr im handgezeichneten Notizblock-Design.',
+        badge: '33 Vorlagen'
+      },
+      {
+        id: 'cl-3170-2',
+        type: 'neu',
+        title: 'Flüchtige Live-Sessions (6h TTL) + Handy-QR-Fernbedienung',
+        description: 'Solo-Smartboard-Modus schreibt 0 Datenbank-Einträge; gekoppelte QR-Runden laufen flüchtig (max. 6h TTL, automatische Bereinigung + sofortige Löschung beim Beenden).',
+        badge: 'Smartboard & QR'
+      },
+      {
+        id: 'cl-3170-3',
+        type: 'neu',
+        title: 'Schulbuch-Foto/PDF-Scanner via /api/gemini & HBS-PIN-Sync',
+        description: 'Vokabel- oder Fachbegriffslisten lassen sich per Foto/PDF extrahieren und über den HBS-Kollegiums-PIN dauerhaft pro Klasse sichern oder anonym im Demo-Modus testen.',
+        badge: 'Gemini OCR & PIN'
+      }
+    ]
+  },
+  {
     version: '3.16.0',
     title: 'Neue Link-Kachel im App-Portal: Lozis World (220+ kostenlose Lernspiele für Kl. 5–10)',
     date: '15. Dezember 2026',
-    isLatest: true,
+    isLatest: false,
     highlight: 'Mit „Lozis World“ (https://lozis.world/kostenlos/) steht im App-Portal unter „Schüler & Unterricht“ sowie „Lehrerzimmer & Kollegium“ eine neue Link-Kachel mit über 220 kostenlosen, anmeldefreien Browser-Lernabenteuern für Klasse 5–10 bereit – inklusive Fachfilter, QR-Direktstart für Schüler-iPads und PDF-Begleitmaterial.',
     items: [
       {
