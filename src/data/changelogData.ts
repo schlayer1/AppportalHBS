@@ -2,10 +2,40 @@ import { ChangelogRelease } from '../types/requestTypes';
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
   {
+    version: '3.19.0',
+    title: 'Neue Geografie-App im Portal: Weltentdecker 6 – Reiseplanung mit Cloud-Sync & Lehrer-Vorgaben',
+    date: '16. Dezember 2026',
+    isLatest: true,
+    highlight: 'Mit „Weltentdecker 6“ (https://georeiseplanung.vercel.app/) steht im App-Portal unter „Schüler & Unterricht“ sowie „Lehrerzimmer & Kollegium“ eine neue Geografie-Werkbank für Klasse 6 bereit: Schüler planen selbstständig ihre Reise mit Weltkarte, Recherche-Regal, Kassenbuch, Realismus-Check und Smartboard-Präsentation, während Lehrkräfte Budget & Reisedauer flexibel vorab einstellen und live Feedback geben.',
+    items: [
+      {
+        id: 'cl-3190-1',
+        type: 'neu',
+        title: 'Weltentdecker 6 im App-Portal & Schüler-QR-Zugang (georeiseplanung.vercel.app)',
+        description: 'Umfasst Start-Anleitung (Welcome-Screen), interaktive Weltkarte mit 6 Verkehrsmitteln, Geografie-Steckbrief, geführtes Recherche-Regal inkl. Größenordnungs-Kompass, Tagesplan mit Struktur-Chips, Kassenbuch mit Fremdwährungs-Umrechner sowie 5-Folien-Präsentationsmodus & DIN-A4-PDF.',
+        badge: 'Geografie Kl. 6'
+      },
+      {
+        id: 'cl-3190-2',
+        type: 'neu',
+        title: 'Eindeutige 2+2-Kürzel & Cloud-Weiterarbeit über mehrere Unterrichtsstunden',
+        description: 'Schülerinnen und Schüler melden sich ohne E-Mail mit einem eindeutigen 2+2-Kürzel (z. B. LUMU) an und setzen ihren Plan dank Firebase-Firestore-Regeln auf jedem Schul-iPad nahtlos fort.',
+        badge: 'Kürzel & Firestore'
+      },
+      {
+        id: 'cl-3190-3',
+        type: 'neu',
+        title: 'Lehrkraft-Cockpit: Budget & Reisedauer konfigurierbar + direktes Feedback',
+        description: 'Lehrkräfte stellen vor Planungsbeginn Maximalbudget, Reisedauer (Tage/Wochen) und Personenanzahl zentral ein, lesen alle Schülerstände live ein und hinterlegen Rückmeldungen direkt in der App.',
+        badge: 'Lehrer-Steuerung'
+      }
+    ]
+  },
+  {
     version: '3.18.0',
     title: 'Neue Erdkunde-Suite im Portal: HBS Geotools – Interaktives Erdkunde-Labor (11 Module & 3D)',
     date: '15. Dezember 2026',
-    isLatest: true,
+    isLatest: false,
     highlight: 'Mit „HBS Geotools“ (https://geotools-hbs.vercel.app/) steht ab sofort eine vollständige Erdkunde-App im HBS-Skyline-Design mit allen 11 interaktiven Modellen, Three.js-3D-Globus & -Schalenmodell, Station Kahla/Jena, Kategorie „HBS Kahla“ sowie flüchtigen QR-Klassenräumen (6h TTL) für Unterricht & Schüler-iPads bereit.',
     items: [
       {

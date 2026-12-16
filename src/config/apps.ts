@@ -991,6 +991,43 @@ export const SCHOOL_APPS: SchoolApp[] = [
     ]
   },
   {
+    id: "georeiseplanung",
+    title: "Weltentdecker 6 – Reiseplanung (Geografie)",
+    shortTitle: "Weltentdecker 6",
+    subtitle: "Reiseplanung mit Budget-Waage, Weltkarte, Kürzel-Login & Lehrer-Vorgaben",
+    description: "Realistische Reiseplanungs-Werkbank für den Geografie-Unterricht (Klasse 6): Schülerinnen und Schüler planen selbstständig eine Reise (Standard: 15.000 €, 4 Personen, 3 Wochen) mit interaktiver Weltkarte, Verkehrsmittel-Linien, geführtem Recherche-Regal inkl. Größenordnungs-Kompass, Tagesplan mit Struktur-Chips, Kassenbuch inkl. Währungsumrechner, Realismus-Checkliste, Smartboard-Präsentationsmodus sowie DIN-A4-PDF-Dossier. Lehrkräfte legen Budget & Reisedauer flexibel vorab fest, sehen alle Stände live ein und geben direkt Feedback.",
+    url: "https://georeiseplanung.vercel.app/",
+    category: "unterricht",
+    categories: ["unterricht", "kollegium"],
+    badge: "Neu: Geografie Kl. 6",
+    badgeColor: "teal",
+    icon: "Compass",
+    tags: [
+      "Geografie",
+      "Erdkunde",
+      "Reiseplanung",
+      "Weltentdecker",
+      "Klasse 6",
+      "Budget",
+      "Kassenbuch",
+      "Weltkarte",
+      "Verkehrsmittel",
+      "Kürzel-Login",
+      "Cloud-Sync",
+      "Präsentation",
+      "QR-Code"
+    ],
+    isFeaturedStudentQr: true,
+    offlineReady: true,
+    privacyBadge: "DSGVO & Cloud-Sync",
+    pedagogicalValue: "Fördert eigenständige Recherche, realistisches Rechnen und räumliche Orientierung – die App unterstützt beim Strukturieren und Prüfen, die Denkleistung bleibt vollständig bei den Schülerinnen und Schülern.",
+    quickGuide: [
+      "App am Smartboard oder per QR-Code unter georeiseplanung.vercel.app auf Schüler-iPads öffnen.",
+      "Optional vorab im Lehrkraft-Bereich Budget-Limit, Reisedauer und Personenanzahl für die Klasse einstellen.",
+      "Schüler lesen die Start-Anleitung, legen ihr eindeutiges 2+2-Kürzel an (z. B. LUMU) und arbeiten über mehrere Stunden in der Cloud weiter."
+    ]
+  },
+  {
     id: "tinywow",
     title: "TinyWow (Online-Werkzeuge)",
     shortTitle: "TinyWow",
