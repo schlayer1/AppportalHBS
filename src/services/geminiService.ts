@@ -34,6 +34,7 @@ const EMPTY_DIAGNOSTICS: AiDiagnostics = {
 
 // Zukunftssichere Free-Tier-Modelle in bevorzugter Prioritätsreihenfolge
 export const CANDIDATE_FLASH_MODELS = [
+  'gemini-helium',
   'gemini-4-hydrogen',
   'gemini-flash-lite-latest',
   'gemini-3.5-flash-lite',
@@ -41,6 +42,10 @@ export const CANDIDATE_FLASH_MODELS = [
   'gemini-3.6-flash',
   'gemini-flash-latest',
 ];
+
+function isThinkingNativeModel(modelName: string): boolean {
+  return modelName === 'gemini-helium' || modelName.startsWith('gemini-4-');
+}
 
 const FAST_LOAD_BALANCED_MODELS = [
   'gemini-flash-lite-latest',
@@ -305,7 +310,7 @@ class GeminiService {
       requestedModel = FAST_LOAD_BALANCED_MODELS[this.fastModelCursor % FAST_LOAD_BALANCED_MODELS.length];
       this.fastModelCursor = (this.fastModelCursor + 1) % FAST_LOAD_BALANCED_MODELS.length;
     } else if (options.taskProfile === 'reasoning') {
-      requestedModel = 'gemini-4-hydrogen';
+      requestedModel = 'gemini-helium';
     } else {
       requestedModel = this.inMemoryWorkingModel || 'auto';
     }
@@ -439,12 +444,19 @@ class GeminiService {
           ];
         }
 
+        const clampedTemperature =
+          typeof options.temperature === 'number' && Number.isFinite(options.temperature)
+            ? Math.max(0, Math.min(2, options.temperature))
+            : 0.3;
+        const generationConfig: Record<string, any> = {
+          maxOutputTokens: options.maxOutputTokens ?? 4096,
+        };
+        if (!isThinkingNativeModel(model)) {
+          generationConfig.temperature = clampedTemperature;
+        }
         const bodyPayload: any = {
           contents: contentsPayload,
-          generationConfig: {
-            temperature: options.temperature ?? 0.3,
-            maxOutputTokens: options.maxOutputTokens ?? 4096,
-          },
+          generationConfig,
         };
 
         if (hasMessages && options.systemInstruction?.trim()) {

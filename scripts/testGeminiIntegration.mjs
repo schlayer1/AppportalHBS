@@ -7,6 +7,7 @@ if (!GEMINI_KEY) {
 }
 
 const CANDIDATE_MODELS = [
+  'gemini-helium',
   'gemini-4-hydrogen',
   'gemini-flash-lite-latest',
   'gemini-3.5-flash-lite',
@@ -15,16 +16,23 @@ const CANDIDATE_MODELS = [
   'gemini-flash-latest',
 ];
 
+function isThinkingNativeModel(modelName) {
+  return modelName === 'gemini-helium' || modelName.startsWith('gemini-4-');
+}
+
 async function executeCascadeRequest(prompt, jsonMode = false) {
   let lastError = null;
   for (const model of CANDIDATE_MODELS) {
     try {
+      const generationConfig = {
+        maxOutputTokens: 2048
+      };
+      if (!isThinkingNativeModel(model)) {
+        generationConfig.temperature = 0.2;
+      }
       const bodyPayload = {
         contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        generationConfig: {
-          temperature: 0.2,
-          maxOutputTokens: 2048
-        }
+        generationConfig
       };
       if (jsonMode) {
         bodyPayload.generationConfig.responseMimeType = 'application/json';
@@ -38,7 +46,13 @@ async function executeCascadeRequest(prompt, jsonMode = false) {
 
       if (res.ok) {
         const data = await res.json();
-        const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
+        const parts = Array.isArray(data.candidates?.[0]?.content?.parts)
+          ? data.candidates[0].content.parts
+          : [];
+        const nonThought = parts.filter((p) => !p?.thought && typeof p?.text === 'string' && p.text.trim());
+        const text = nonThought.length > 0
+          ? nonThought.map((p) => p.text).join('\n')
+          : parts[0]?.text;
         if (text) {
           return { text, modelUsed: model };
         }
@@ -70,7 +84,7 @@ async function runTests() {
     const rawModels = data.models || [];
     console.log(`✓ Google API erreichbar, ${rawModels.length} Rohmodelle gefunden.`);
 
-    const DISCONTINUED = ['2.5-', '1.5-', '1.0-', '2.0-', '3.7-flash', '3.1-flash-lite', '3-flash-preview', '3-pro-preview', '3.1-pro', 'pro-latest', 'argon', 'carbon', '8b', 'embedding', 'tts', 'image', 'omni', 'live', 'nano-banana', 'robotics', 'computer-use', 'transcribe', 'lyria', 'deep-research', 'antigravity'];
+    const DISCONTINUED = ['2.5-', '1.5-', '1.0-', '2.0-', '3.7-flash', '3.1-flash-lite', '3-flash-preview', '3-pro-preview', '3.1-pro', 'pro-latest', 'argon', 'carbon', 'neon', '8b', 'embedding', 'tts', 'image', 'omni', 'live', 'nano-banana', 'robotics', 'computer-use', 'transcribe', 'lyria', 'deep-research', 'antigravity'];
     const filtered = rawModels
       .filter(m => {
         const name = (m.name || '').toLowerCase().replace(/^models\//, '');
@@ -87,8 +101,8 @@ async function runTests() {
 
     console.log(`✓ Nach Filterung verbleiben ${filtered.length} zukunftssichere Modelle.`);
     console.log(`  Top-Modelle: ${filtered.slice(0, 6).join(', ')}`);
-    if (filtered.includes('gemini-4-hydrogen') || filtered.includes('gemini-3.5-flash-lite') || filtered.includes('gemini-flash-lite-latest')) {
-      console.log('✓ Test 1 BESTANDEN: gemini-4-hydrogen / flash-lite verifiziert.\n');
+    if (filtered.includes('gemini-helium') || filtered.includes('gemini-4-hydrogen') || filtered.includes('gemini-3.5-flash-lite') || filtered.includes('gemini-flash-lite-latest')) {
+      console.log('✓ Test 1 BESTANDEN: gemini-helium / gemini-4-hydrogen / flash-lite verifiziert.\n');
       passed++;
     } else {
       throw new Error('Kein modernes Free-Tier-Modell in den gefilterten Modellen gefunden.');

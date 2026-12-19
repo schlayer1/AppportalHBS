@@ -6,6 +6,7 @@
  */
 
 const CANDIDATE_FLASH_MODELS = [
+  'gemini-helium',
   'gemini-4-hydrogen',
   'gemini-flash-lite-latest',
   'gemini-3.5-flash-lite',
@@ -13,6 +14,10 @@ const CANDIDATE_FLASH_MODELS = [
   'gemini-3.6-flash',
   'gemini-flash-latest',
 ];
+
+function isThinkingNativeModel(modelName: string): boolean {
+  return modelName === 'gemini-helium' || modelName.startsWith('gemini-4-');
+}
 
 const REQUEST_TIMEOUT_MS = 16000;
 const TOTAL_BUDGET_MS = 50000;
@@ -281,14 +286,17 @@ export default async function handler(req: any, res: any) {
       },
     }));
 
-    const generationConfig: Record<string, any> = {
-      temperature: typeof temperature === 'number' ? temperature : 0.3,
+    const baseGenerationConfig: Record<string, any> = {
       maxOutputTokens:
         typeof maxOutputTokens === 'number' ? Math.max(1024, Math.min(maxOutputTokens, 8192)) : 4096,
     };
     if (responseMimeType === 'application/json') {
-      generationConfig.responseMimeType = 'application/json';
+      baseGenerationConfig.responseMimeType = 'application/json';
     }
+    const clampedTemperature =
+      typeof temperature === 'number' && Number.isFinite(temperature)
+        ? Math.max(0, Math.min(2, temperature))
+        : 0.3;
 
     let contents: Array<{ role: string; parts: any[] }>;
     if (sanitizedMessages.length > 0) {
@@ -326,7 +334,6 @@ export default async function handler(req: any, res: any) {
 
     const requestBody: Record<string, any> = {
       contents,
-      generationConfig,
     };
 
     if (sanitizedMessages.length > 0 && typeof systemPrompt === 'string' && systemPrompt.trim()) {
@@ -352,13 +359,19 @@ export default async function handler(req: any, res: any) {
         const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(currentModel)}:generateContent?key=${encodeURIComponent(activeKey)}`;
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), attemptTimeoutMs);
+        const modelRequestBody = {
+          ...requestBody,
+          generationConfig: isThinkingNativeModel(currentModel)
+            ? baseGenerationConfig
+            : { ...baseGenerationConfig, temperature: clampedTemperature },
+        };
 
         try {
           const response = await fetch(endpoint, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             signal: controller.signal,
-            body: JSON.stringify(requestBody),
+            body: JSON.stringify(modelRequestBody),
           });
 
           clearTimeout(timeoutId);

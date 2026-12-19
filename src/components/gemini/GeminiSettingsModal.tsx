@@ -315,8 +315,10 @@ export const GeminiSettingsModal: React.FC<GeminiSettingsModalProps> = ({
               </option>
               {availableModels.map((m) => (
                 <option key={m} value={m}>
-                  {m === 'gemini-4-hydrogen'
-                    ? '⚡ Gemini 4 Hydrogen (Neueste Generation, Free Tier)'
+                  {m === 'gemini-helium'
+                    ? '⚡ Gemini Helium (Neuestes Modell, Free Tier)'
+                    : m === 'gemini-4-hydrogen'
+                    ? '✨ Gemini 4 Hydrogen (Vorgänger, Free Tier)'
                     : m === 'gemini-flash-lite-latest'
                     ? '🍃 Gemini Flash-Lite Latest (Ultra-schnell & stabil)'
                     : m === 'gemini-3.5-flash-lite'
@@ -335,7 +337,7 @@ export const GeminiSettingsModal: React.FC<GeminiSettingsModalProps> = ({
             <div className="p-3 rounded-2xl bg-indigo-50/50 border border-indigo-150 flex items-start gap-2.5 text-[11px] text-indigo-950">
               <Layers className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />
               <div>
-                <strong>Zukunftssichere Kaskadierung:</strong> Sollte Google ein Modell einstellen oder vorübergehend überlasten, wechselt das System automatisch und ohne Unterbrechung zum nächstbesten verfügbaren Free-Tier-Modell (z. B. von Gemini 4 Hydrogen auf Flash-Lite oder 3.6 Flash). Veraltete Modelle (wie 1.5, 2.0, 2.5 oder 3.5/3.7 Flash) werden automatisch gefiltert.
+                <strong>Zukunftssichere Kaskadierung:</strong> Sollte Google ein Modell einstellen oder vorübergehend überlasten, wechselt das System automatisch und ohne Unterbrechung zum nächstbesten verfügbaren Free-Tier-Modell (z. B. von Gemini Helium auf Gemini 4 Hydrogen, Flash-Lite oder 3.6 Flash). Veraltete Modelle (wie 1.5, 2.0, 2.5 oder 3.5/3.7 Flash) werden automatisch gefiltert.
               </div>
             </div>
           </div>
