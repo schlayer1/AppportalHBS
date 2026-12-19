@@ -47,7 +47,8 @@ self.addEventListener('fetch', (event) => {
     url.hostname.includes('firestore.googleapis.com') ||
     url.hostname.includes('firebaseio.com') ||
     url.hostname.includes('identitytoolkit') ||
-    url.pathname.startsWith('/api/')
+    url.pathname.startsWith('/api/') ||
+    url.pathname === '/gemini-config.json'
   ) {
     return;
   }

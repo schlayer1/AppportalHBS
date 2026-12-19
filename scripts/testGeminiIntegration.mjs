@@ -1,4 +1,6 @@
 // Global fetch is built-in in Node 18+
+import fs from 'node:fs';
+import path from 'node:path';
 
 const GEMINI_KEY = (process.env.GEMINI_API_KEY || '').trim();
 if (!GEMINI_KEY) {
@@ -6,7 +8,7 @@ if (!GEMINI_KEY) {
   process.exit(1);
 }
 
-const CANDIDATE_MODELS = [
+const DEFAULT_CANDIDATE_MODELS = [
   'gemini-helium',
   'gemini-4-hydrogen',
   'gemini-flash-lite-latest',
@@ -16,8 +18,34 @@ const CANDIDATE_MODELS = [
   'gemini-flash-latest',
 ];
 
+function loadCentralConfig() {
+  try {
+    const configPath = path.resolve(process.cwd(), 'public', 'gemini-config.json');
+    const raw = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+    if (Array.isArray(raw.cascade) && raw.cascade.length > 0) {
+      return {
+        cascade: raw.cascade,
+        thinkingNativePrefixes: Array.isArray(raw.thinkingNativePrefixes)
+          ? raw.thinkingNativePrefixes
+          : ['gemini-helium', 'gemini-4-'],
+      };
+    }
+  } catch {
+    // Fallback auf eingebaute Liste
+  }
+  return {
+    cascade: DEFAULT_CANDIDATE_MODELS,
+    thinkingNativePrefixes: ['gemini-helium', 'gemini-4-'],
+  };
+}
+
+const CENTRAL_CONFIG = loadCentralConfig();
+const CANDIDATE_MODELS = CENTRAL_CONFIG.cascade;
+
 function isThinkingNativeModel(modelName) {
-  return modelName === 'gemini-helium' || modelName.startsWith('gemini-4-');
+  return CENTRAL_CONFIG.thinkingNativePrefixes.some((p) =>
+    p.endsWith('-') ? modelName.startsWith(p) : modelName === p || modelName.startsWith(`${p}-`)
+  );
 }
 
 async function executeCascadeRequest(prompt, jsonMode = false) {

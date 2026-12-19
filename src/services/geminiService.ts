@@ -9,8 +9,25 @@ export const STORAGE_KEYS = {
   API_KEY: 'hbs_gemini_api_key',
   SELECTED_MODEL: 'hbs_gemini_selected_model',
   CACHED_MODEL: 'hbs_gemini_cached_working_model',
+  MODEL_CONFIG_CACHE: 'hbs_gemini_model_config_v1',
   DIAGNOSTICS: 'hbs_ai_diagnostics_v1',
 };
+
+// Zentrale Single Source of Truth (im App-Portal same-origin; andere Schul-Apps nutzen
+// https://appportalhbs.vercel.app/gemini-config.json)
+export const CENTRAL_GEMINI_CONFIG_URL = '/gemini-config.json';
+const CONFIG_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const CONFIG_FETCH_TIMEOUT_MS = 2500;
+const VALID_MODEL_ID_RE = /^gemini-[a-z0-9._-]+$/i;
+
+export interface GeminiModelConfig {
+  version?: number;
+  updated?: string;
+  cascade: string[];
+  fast: string[];
+  thinkingNativePrefixes: string[];
+  excluded: string[];
+}
 
 export interface AiDiagnostics {
   totalRequests: number;
@@ -32,7 +49,7 @@ const EMPTY_DIAGNOSTICS: AiDiagnostics = {
   lastUpdatedAt: 0,
 };
 
-// Zukunftssichere Free-Tier-Modelle in bevorzugter Prioritätsreihenfolge
+// Eingebauter Offline-/Notfall-Fallback (identisch zu public/gemini-config.json)
 export const CANDIDATE_FLASH_MODELS = [
   'gemini-helium',
   'gemini-4-hydrogen',
@@ -43,15 +60,97 @@ export const CANDIDATE_FLASH_MODELS = [
   'gemini-flash-latest',
 ];
 
-function isThinkingNativeModel(modelName: string): boolean {
-  return modelName === 'gemini-helium' || modelName.startsWith('gemini-4-');
-}
-
 const FAST_LOAD_BALANCED_MODELS = [
   'gemini-flash-lite-latest',
   'gemini-3.5-flash-lite',
   'gemini-3.6-flash',
 ];
+
+const DEFAULT_THINKING_NATIVE_PREFIXES = ['gemini-helium', 'gemini-4-'];
+
+const DEFAULT_EXCLUDED_MODELS = [
+  'gemini-1.0-pro',
+  'gemini-1.5-flash',
+  'gemini-1.5-pro',
+  'gemini-2.0-flash',
+  'gemini-2.0-flash-lite',
+  'gemini-2.0-pro',
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+  'gemini-2.5-pro',
+  'gemini-3.5-flash',
+  'gemini-3.7-flash',
+  'gemini-3-flash-preview',
+  'gemini-3-pro-preview',
+  'gemini-3.1-flash-lite-preview',
+  'gemini-3.1-pro-preview',
+  'gemini-pro-latest',
+  'gemini-4-argon',
+  'gemini-4-carbon',
+  'gemini-4-neon',
+];
+
+const DEFAULT_MODEL_CONFIG: GeminiModelConfig = {
+  version: 1,
+  cascade: CANDIDATE_FLASH_MODELS,
+  fast: FAST_LOAD_BALANCED_MODELS,
+  thinkingNativePrefixes: DEFAULT_THINKING_NATIVE_PREFIXES,
+  excluded: DEFAULT_EXCLUDED_MODELS,
+};
+
+function sanitizeModelConfig(raw: any): GeminiModelConfig | null {
+  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.cascade)) return null;
+
+  const excludedSet = new Set(DEFAULT_EXCLUDED_MODELS.map((m) => m.toLowerCase()));
+  if (Array.isArray(raw.excluded)) {
+    for (const item of raw.excluded) {
+      if (typeof item === 'string') {
+        const clean = item.trim().toLowerCase();
+        if (clean) excludedSet.add(clean);
+      }
+    }
+  }
+
+  const sanitizeList = (list: unknown): string[] => {
+    if (!Array.isArray(list)) return [];
+    const out: string[] = [];
+    for (const item of list) {
+      if (typeof item !== 'string') continue;
+      const clean = item.trim();
+      if (!VALID_MODEL_ID_RE.test(clean) || excludedSet.has(clean.toLowerCase())) continue;
+      if (!out.includes(clean)) out.push(clean);
+    }
+    return out;
+  };
+
+  const cascade = sanitizeList(raw.cascade);
+  if (cascade.length === 0) return null;
+
+  const fast = sanitizeList(raw.fast);
+  const thinkingNativePrefixes = Array.isArray(raw.thinkingNativePrefixes)
+    ? raw.thinkingNativePrefixes
+        .filter((p: unknown): p is string => typeof p === 'string' && VALID_MODEL_ID_RE.test(p.trim()))
+        .map((p: string) => p.trim())
+    : [];
+
+  return {
+    version: typeof raw.version === 'number' ? raw.version : 1,
+    updated: typeof raw.updated === 'string' ? raw.updated : undefined,
+    cascade,
+    fast: fast.length > 0 ? fast : FAST_LOAD_BALANCED_MODELS,
+    thinkingNativePrefixes:
+      thinkingNativePrefixes.length > 0
+        ? thinkingNativePrefixes
+        : DEFAULT_THINKING_NATIVE_PREFIXES,
+    excluded: Array.from(excludedSet),
+  };
+}
+
+function isThinkingNativeModel(modelName: string, prefixes: string[]): boolean {
+  return prefixes.some((p) =>
+    p.endsWith('-') ? modelName.startsWith(p) : modelName === p || modelName.startsWith(`${p}-`)
+  );
+}
 
 export interface GeminiTestResult {
   success: boolean;
@@ -90,6 +189,115 @@ interface GeminiCascadeRequest {
 class GeminiService {
   private inMemoryWorkingModel: string | null = null;
   private fastModelCursor = 0;
+  private inMemoryConfig: GeminiModelConfig | null = null;
+  private inMemoryConfigFetchedAt = 0;
+  private lastConfigRefreshFailedAt = 0;
+  private inFlightConfigRefresh: Promise<GeminiModelConfig> | null = null;
+
+  private readPersistedConfig(): { config: GeminiModelConfig; fetchedAt: number } | null {
+    if (typeof window === 'undefined') return null;
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.MODEL_CONFIG_CACHE);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      const config = sanitizeModelConfig(parsed?.config);
+      const fetchedAt = Number(parsed?.fetchedAt || 0);
+      if (!config || !Number.isFinite(fetchedAt)) return null;
+      return { config, fetchedAt };
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Liefert synchron die aktuell gültige Modellkonfiguration (Memory -> localStorage -> Fallback).
+   * Blockiert KI-Anfragen niemals durch Netzwerk-Requests; veralteter Cache wird im Hintergrund aktualisiert.
+   */
+  public getModelConfig(): GeminiModelConfig {
+    const now = Date.now();
+    if (this.inMemoryConfig) {
+      if (now - this.inMemoryConfigFetchedAt >= CONFIG_CACHE_TTL_MS) {
+        void this.refreshModelConfig();
+      }
+      return this.inMemoryConfig;
+    }
+
+    const persisted = this.readPersistedConfig();
+    if (persisted) {
+      this.inMemoryConfig = persisted.config;
+      this.inMemoryConfigFetchedAt = persisted.fetchedAt;
+      if (now - persisted.fetchedAt >= CONFIG_CACHE_TTL_MS) {
+        void this.refreshModelConfig();
+      }
+      return persisted.config;
+    }
+
+    void this.refreshModelConfig();
+    return DEFAULT_MODEL_CONFIG;
+  }
+
+  /**
+   * Lädt die zentrale Modellkonfiguration mit Timeout & Schema-Validierung.
+   * Fällt bei jedem Fehler lautlos auf den letzten gültigen Stand oder den eingebauten Fallback zurück.
+   */
+  public async refreshModelConfig(force = false): Promise<GeminiModelConfig> {
+    if (typeof window === 'undefined' || typeof fetch === 'undefined') {
+      return this.inMemoryConfig || DEFAULT_MODEL_CONFIG;
+    }
+
+    const now = Date.now();
+    if (!force && this.inMemoryConfig && now - this.inMemoryConfigFetchedAt < CONFIG_CACHE_TTL_MS) {
+      return this.inMemoryConfig;
+    }
+    if (!force && now - this.lastConfigRefreshFailedAt < 60_000) {
+      return this.inMemoryConfig || this.readPersistedConfig()?.config || DEFAULT_MODEL_CONFIG;
+    }
+    if (this.inFlightConfigRefresh) {
+      return this.inFlightConfigRefresh;
+    }
+
+    this.inFlightConfigRefresh = (async () => {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), CONFIG_FETCH_TIMEOUT_MS);
+      try {
+        const res = await fetch(CENTRAL_GEMINI_CONFIG_URL, {
+          method: 'GET',
+          signal: controller.signal,
+          cache: 'no-cache',
+          headers: { Accept: 'application/json' },
+        });
+        clearTimeout(timeoutId);
+        if (res.ok) {
+          const json = await res.json().catch(() => null);
+          const sanitized = sanitizeModelConfig(json);
+          if (sanitized) {
+            const fetchedAt = Date.now();
+            this.inMemoryConfig = sanitized;
+            this.inMemoryConfigFetchedAt = fetchedAt;
+            this.lastConfigRefreshFailedAt = 0;
+            try {
+              localStorage.setItem(
+                STORAGE_KEYS.MODEL_CONFIG_CACHE,
+                JSON.stringify({ config: sanitized, fetchedAt })
+              );
+            } catch {
+              // ignore quota/storage errors
+            }
+            return sanitized;
+          }
+        }
+      } catch {
+        clearTimeout(timeoutId);
+      } finally {
+        this.inFlightConfigRefresh = null;
+      }
+
+      this.lastConfigRefreshFailedAt = Date.now();
+      return this.inMemoryConfig || this.readPersistedConfig()?.config || DEFAULT_MODEL_CONFIG;
+    })();
+
+    return this.inFlightConfigRefresh;
+  }
 
   public getAiDiagnostics(): AiDiagnostics {
     if (typeof window === 'undefined') return { ...EMPTY_DIAGNOSTICS };
@@ -215,10 +423,11 @@ class GeminiService {
   }
 
   /**
-   * Liefert die verifizierte Modellliste ohne zusätzlichen Vorab-API-Roundtrip.
+   * Liefert die zentrale, validierte Modellliste (mit lokalem Offline-Fallback).
    */
   public async discoverAvailableModels(): Promise<string[]> {
-    return CANDIDATE_FLASH_MODELS;
+    const config = await this.refreshModelConfig();
+    return config.cascade;
   }
 
   /**
@@ -226,6 +435,7 @@ class GeminiService {
    */
   public async testConnection(apiKeyOverride?: string): Promise<GeminiTestResult> {
     const startTime = performance.now();
+    const config = this.getModelConfig();
 
     const response = await this.executeWithCascade({
       key: apiKeyOverride?.trim() || undefined,
@@ -241,7 +451,7 @@ class GeminiService {
       success: true,
       activeModel: response.modelUsed,
       latencyMs,
-      modelsCount: CANDIDATE_FLASH_MODELS.length,
+      modelsCount: config.cascade.length,
       message: `Verbindung erfolgreich! Modell "${response.modelUsed}" ist einsatzbereit (${latencyMs} ms).`,
     };
   }
@@ -301,16 +511,18 @@ class GeminiService {
   private async runCascadeRequest(
     options: GeminiCascadeRequest
   ): Promise<{ text: string; modelUsed: string }> {
+    const config = this.getModelConfig();
     const customKey = options.key?.trim() || this.getApiKey();
     const preference = options.preferredModel || this.getSelectedModelPreference();
     let requestedModel: string;
     if (preference && preference !== 'auto') {
       requestedModel = preference;
     } else if (options.taskProfile === 'fast') {
-      requestedModel = FAST_LOAD_BALANCED_MODELS[this.fastModelCursor % FAST_LOAD_BALANCED_MODELS.length];
-      this.fastModelCursor = (this.fastModelCursor + 1) % FAST_LOAD_BALANCED_MODELS.length;
+      const fastList = config.fast.length > 0 ? config.fast : FAST_LOAD_BALANCED_MODELS;
+      requestedModel = fastList[this.fastModelCursor % fastList.length];
+      this.fastModelCursor = (this.fastModelCursor + 1) % fastList.length;
     } else if (options.taskProfile === 'reasoning') {
-      requestedModel = 'gemini-helium';
+      requestedModel = config.cascade[0] || CANDIDATE_FLASH_MODELS[0];
     } else {
       requestedModel = this.inMemoryWorkingModel || 'auto';
     }
@@ -343,7 +555,7 @@ class GeminiService {
       if (proxyResponse.ok) {
         const data = await proxyResponse.json();
         if (data?.text) {
-          const usedModel = data.model || CANDIDATE_FLASH_MODELS[0];
+          const usedModel = data.model || config.cascade[0] || CANDIDATE_FLASH_MODELS[0];
           this.inMemoryWorkingModel = usedModel;
           this.updateAiDiagnostics((prev) => ({
             ...prev,
@@ -393,7 +605,7 @@ class GeminiService {
     if (this.inMemoryWorkingModel && !candidateModels.includes(this.inMemoryWorkingModel)) {
       candidateModels.push(this.inMemoryWorkingModel);
     }
-    for (const model of options.availableModels || CANDIDATE_FLASH_MODELS) {
+    for (const model of options.availableModels || config.cascade) {
       if (!candidateModels.includes(model)) candidateModels.push(model);
     }
 
@@ -451,7 +663,7 @@ class GeminiService {
         const generationConfig: Record<string, any> = {
           maxOutputTokens: options.maxOutputTokens ?? 4096,
         };
-        if (!isThinkingNativeModel(model)) {
+        if (!isThinkingNativeModel(model, config.thinkingNativePrefixes)) {
           generationConfig.temperature = clampedTemperature;
         }
         const bodyPayload: any = {
