@@ -31,15 +31,35 @@ import {
 
 export type SyncState = 'loading' | 'synced' | 'syncing' | 'local-only' | 'error';
 
-function normalizeLoadedClass(c: SitzplanClass): SitzplanClass {
+function normalizeLoadedClass(
+  c: SitzplanClass,
+  authorId: string,
+  authorName: string
+): SitzplanClass {
   const sanitized = sanitizeClassPlans(c);
-  if (
+  const looksLikeDemo =
     sanitized.isDemo ||
     (sanitized.id === 'c1' &&
       (sanitized.name === 'Klasse 4b' ||
         sanitized.name === 'Beispielklasse 4b' ||
-        sanitized.name === 'Klasse 4b (Beispiel)'))
-  ) {
+        sanitized.name === 'Klasse 4b (Beispiel)' ||
+        sanitized.name === 'Klasse 4b (Musterklasse)'));
+  if (looksLikeDemo) {
+    // If legacy c1 demo was still an empty shell (0 tables & 0 plans), seed the Ligne Claire template room
+    if (
+      sanitized.id === 'c1' &&
+      sanitized.room.tables.length === 0 &&
+      sanitized.plans.length === 0
+    ) {
+      return createDemoClass(
+        authorId,
+        authorName,
+        true,
+        'c1',
+        'Klasse 4b (Musterklasse)',
+        true
+      );
+    }
     return {
       ...sanitized,
       isDemo: true,
@@ -66,7 +86,7 @@ export function useSitzplanStore(authorId: string, authorName: string) {
   const r2WorkspaceKey = getTeacherWorkspaceR2Key(authorId);
 
   const [classes, setClasses] = useState<SitzplanClass[]>(() => [
-    createDemoClass(authorId, authorName, false, 'c1', 'Klasse 4b (Musterklasse)', true),
+    createDemoClass(authorId, authorName, true, 'c1', 'Klasse 4b (Musterklasse)', true),
   ]);
   const [activeClassId, setActiveClassId] = useState<string>('c1');
   const [expert, setExpert] = useState<boolean>(false);
@@ -87,7 +107,9 @@ export function useSitzplanStore(authorId: string, authorName: string) {
     (async () => {
       const local = await loadLocalTeacherWorkspace(authorId);
       const normalizedLocalClasses =
-        local && local.classes.length > 0 ? local.classes.map(normalizeLoadedClass) : null;
+        local && local.classes.length > 0
+          ? local.classes.map((c) => normalizeLoadedClass(c, authorId, authorName))
+          : null;
       if (!cancelled && normalizedLocalClasses) {
         skipNextSyncRef.current = true;
         setClasses(normalizedLocalClasses);
@@ -104,7 +126,9 @@ export function useSitzplanStore(authorId: string, authorName: string) {
         const localTime = local?.updatedAt || 0;
         const remoteTime = remote.updatedAt || 0;
         if (remoteTime >= localTime) {
-          const sanitized = remote.classes.map(normalizeLoadedClass);
+          const sanitized = remote.classes.map((c) =>
+            normalizeLoadedClass(c, authorId, authorName)
+          );
           if (remoteTime > localTime) {
             skipNextSyncRef.current = true;
             setClasses(sanitized);

@@ -825,8 +825,8 @@ export const RoomEditorView: React.FC<RoomEditorViewProps> = ({
         <TouchWorkspace drawing={canDraw}>
           <svg
             ref={svgRef}
-            viewBox={tempViewBox ?? `-30 -30 ${room.w + 60} ${room.h + 60}`}
-            className={`min-h-0 w-full flex-1 rounded-2xl bg-white/80 border border-hbs-slate-border shadow-hbs-card ${
+            viewBox={tempViewBox ?? `-44 -44 ${room.w + 88} ${room.h + 88}`}
+            className={`min-h-0 w-full flex-1 rounded-2xl bg-[#F4EFE4] border border-hbs-slate-border shadow-hbs-card ${
               canDraw ? 'touch-none cursor-crosshair' : 'touch-manipulation'
             }`}
             onPointerDown={handleSvgPointerDown}
@@ -840,7 +840,12 @@ export const RoomEditorView: React.FC<RoomEditorViewProps> = ({
               setSnapGuides({});
             }}
           >
-            <RoomFloor w={room.w} h={room.h} gridId="hbs-room-editor-grid" />
+            <RoomFloor
+              w={room.w}
+              h={room.h}
+              gridId="hbs-room-editor-grid"
+              fixtures={visibleRoom.fixtures}
+            />
 
             {orderRoomObjects(visibleRoom, selected?.id).map((entry) => (
               <g
@@ -966,7 +971,7 @@ export const RoomEditorView: React.FC<RoomEditorViewProps> = ({
               <g>
                 <text
                   x={room.w / 2}
-                  y={-10}
+                  y={-21}
                   textAnchor="middle"
                   fontSize={16}
                   fontWeight={700}
@@ -976,13 +981,13 @@ export const RoomEditorView: React.FC<RoomEditorViewProps> = ({
                   {formatMeters(room.w)} m
                 </text>
                 <text
-                  x={-10}
+                  x={-21}
                   y={room.h / 2}
                   textAnchor="middle"
                   fontSize={16}
                   fontWeight={700}
                   fill="#4A5568"
-                  transform={`rotate(-90 -10 ${room.h / 2})`}
+                  transform={`rotate(-90 -21 ${room.h / 2})`}
                   style={{ pointerEvents: 'none' }}
                 >
                   {formatMeters(room.h)} m

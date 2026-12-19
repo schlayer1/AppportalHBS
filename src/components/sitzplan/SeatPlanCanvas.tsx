@@ -1,7 +1,7 @@
 import { forwardRef, useMemo, useRef, useState } from 'react';
 import { RoomLayout } from '../../types/sitzplanTypes';
 import { buildSeatGraph, orderRoomObjects } from './sitzplanEngine';
-import { FixtureShape, RoomFloor, SITZPLAN_PALETTE, TableShape } from './RoomSvgElements';
+import { ChairTopDown, FixtureShape, RoomFloor, SITZPLAN_PALETTE, TableShape } from './RoomSvgElements';
 
 interface SeatPlanCanvasProps {
   room: RoomLayout;
@@ -426,9 +426,17 @@ export const SeatPlanCanvas = forwardRef<SVGSVGElement, SeatPlanCanvasProps>(
       document.elementFromPoint(clientX, clientY)?.closest('[data-seat]')?.getAttribute('data-seat') ??
       null;
 
+    const tableMap = useMemo(() => new Map(room.tables.map((t) => [t.id, t])), [room.tables]);
+
     const roomContent = (
       <>
-        <RoomFloor w={room.w} h={room.h} gridId={gridId} />
+        <RoomFloor
+          w={room.w}
+          h={room.h}
+          gridId={gridId}
+          fixtures={room.fixtures}
+          printMode={!interactive}
+        />
         {orderRoomObjects(room).map((entry) =>
           entry.type === 'fixture' ? (
             <FixtureShape
@@ -449,12 +457,16 @@ export const SeatPlanCanvas = forwardRef<SVGSVGElement, SeatPlanCanvasProps>(
           const isHighlighted = Boolean(studId && highlightStudentIds?.has(studId));
           const isWarn = Boolean(studId && warnStudentIds?.has(studId));
           const isLocked = lockedSet.has(seat.id);
+          const tbl = tableMap.get(seat.tableId);
+          const rotDeg = tbl
+            ? (Math.atan2(seat.y - tbl.y, seat.x - tbl.x) * 180) / Math.PI - 90
+            : 0;
 
           return (
             <g
               key={seat.id}
               data-seat={seat.id}
-              transform={`translate(${seat.x} ${seat.y})${teacherPerspective ? ' rotate(180)' : ''}`}
+              transform={`translate(${seat.x} ${seat.y})`}
               style={{
                 cursor: interactive ? 'pointer' : undefined,
                 opacity: isDragging ? 0.35 : 1,
@@ -472,88 +484,99 @@ export const SeatPlanCanvas = forwardRef<SVGSVGElement, SeatPlanCanvasProps>(
                 });
               }}
             >
-              <rect
-                x={-31}
-                y={-22}
-                width={62}
-                height={44}
-                rx={14}
-                fill={
-                  name
-                    ? isHighlighted
-                      ? SITZPLAN_PALETTE.accent
-                      : '#FFFFFF'
-                    : SITZPLAN_PALETTE.seat
-                }
-                stroke={
-                  isSelected
-                    ? SITZPLAN_PALETTE.primary
-                    : isWarn
-                      ? SITZPLAN_PALETTE.never
-                      : name
-                        ? SITZPLAN_PALETTE.seatStroke
-                        : '#CBD5E1'
-                }
-                strokeWidth={isSelected ? 4 : isWarn ? 3 : 1.5}
-                strokeDasharray={name ? undefined : '5 4'}
-              />
-              <text
-                y={5}
-                textAnchor="middle"
-                fontSize={13}
-                fontWeight={700}
-                fill={name ? SITZPLAN_PALETTE.wall : SITZPLAN_PALETTE.seatStroke}
-                style={{
-                  pointerEvents: 'none',
-                  fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
-                }}
-              >
-                {name ? truncateSeatName(name) : 'frei'}
-              </text>
-
-              {graph.front.has(seat.id) && (
-                <g transform="translate(-28 -19)" style={{ pointerEvents: 'none' }}>
-                  <circle r={6} fill={SITZPLAN_PALETTE.board} />
-                  <path d="M0 -3 L2.7 1.8 H-2.7 Z" fill="#FFFFFF" />
-                </g>
-              )}
-
-              {interactive && onLockToggle && isLocked && (
-                <g
-                  data-noprint="true"
-                  transform="translate(27 -18)"
-                  role="button"
-                  tabIndex={0}
-                  aria-label={`${name ?? 'Freier Platz'}: Platz lösen`}
-                  aria-pressed={isLocked}
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onLockToggle(seat.id);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      onLockToggle(seat.id);
-                    }
+              {/* Ergonomic Ligne-Claire chair peeking cleanly under name badge */}
+              <g transform={`rotate(${rotDeg})`} style={{ pointerEvents: 'none' }}>
+                <ChairTopDown
+                  x={0}
+                  y={7}
+                  seatColor={name ? SITZPLAN_PALETTE.chairFill : '#D7EBF2'}
+                  backColor={name ? SITZPLAN_PALETTE.chairBack : '#93BFCF'}
+                  towardTableY={-1}
+                />
+              </g>
+              <g transform={teacherPerspective ? 'rotate(180)' : undefined}>
+                <rect
+                  x={-30}
+                  y={-19}
+                  width={60}
+                  height={34}
+                  rx={10}
+                  fill={
+                    name
+                      ? isHighlighted
+                        ? SITZPLAN_PALETTE.accent
+                        : '#FFFFFF'
+                      : SITZPLAN_PALETTE.seat
+                  }
+                  fillOpacity={name ? 0.98 : 0.9}
+                  stroke={
+                    isSelected
+                      ? SITZPLAN_PALETTE.primary
+                      : isWarn
+                        ? SITZPLAN_PALETTE.never
+                        : SITZPLAN_PALETTE.wall
+                  }
+                  strokeWidth={isSelected ? 3.5 : isWarn ? 2.8 : 1.5}
+                  strokeDasharray={name ? undefined : '4 3'}
+                />
+                <text
+                  y={2.5}
+                  textAnchor="middle"
+                  fontSize={12.5}
+                  fontWeight={800}
+                  fill={name ? SITZPLAN_PALETTE.wall : '#5C7B8C'}
+                  style={{
+                    pointerEvents: 'none',
+                    fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
                   }}
                 >
-                  <title>Platz lösen</title>
-                  <circle
-                    r={13}
-                    fill={SITZPLAN_PALETTE.primary}
-                    stroke="#FFFFFF"
-                    strokeWidth={1.5}
-                  />
-                  <path
-                    d="M-4 -1 h8 v6 h-8z M-2.5 -1 v-2.5 a2.5 2.5 0 0 1 5 0 v2.5"
-                    fill="none"
-                    stroke="#FFFFFF"
-                    strokeWidth={1.6}
-                  />
-                </g>
-              )}
+                  {name ? truncateSeatName(name) : 'frei'}
+                </text>
+
+                {graph.front.has(seat.id) && (
+                  <g transform="translate(-28 -18)" style={{ pointerEvents: 'none' }}>
+                    <circle r={6} fill={SITZPLAN_PALETTE.board} stroke="#FFFFFF" strokeWidth={1} />
+                    <path d="M0 -3 L2.7 1.8 H-2.7 Z" fill="#FFFFFF" />
+                  </g>
+                )}
+
+                {interactive && onLockToggle && isLocked && (
+                  <g
+                    data-noprint="true"
+                    transform="translate(27 -17)"
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`${name ?? 'Freier Platz'}: Platz lösen`}
+                    aria-pressed={isLocked}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onLockToggle(seat.id);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        onLockToggle(seat.id);
+                      }
+                    }}
+                  >
+                    <title>Platz lösen</title>
+                    <circle
+                      r={13}
+                      fill={SITZPLAN_PALETTE.primary}
+                      stroke="#FFFFFF"
+                      strokeWidth={1.5}
+                    />
+                    <path
+                      d="M-4 -1 h8 v6 h-8z M-2.5 -1 v-2.5 a2.5 2.5 0 0 1 5 0 v2.5"
+                      fill="none"
+                      stroke="#FFFFFF"
+                      strokeWidth={1.6}
+                    />
+                  </g>
+                )}
+              </g>
             </g>
           );
         })}

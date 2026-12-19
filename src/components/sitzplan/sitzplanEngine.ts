@@ -1477,28 +1477,51 @@ export function createDemoClass(
 
   const tables: TableItem[] = [];
   if (withTables) {
-    let n = 1;
-    for (let r = 0; r < 3; r++) {
-      for (let c = 0; c < 3; c++) {
-        tables.push({
-          id: `t${n++}`,
-          kind: 'pair',
-          x: 180 + c * 230,
-          y: 190 + r * 150,
-          w: 130,
-          h: 50,
-          rot: 0,
-          seats: 2,
-        });
-      }
-    }
+    // Freundliches Ligne-Claire-Klassenzimmer nach Vorlage: Partner-, Einzel- & Gruppentische (20 Plätze)
     tables.push(
-      { id: `t${n++}`, kind: 'group', x: 860, y: 230, w: 130, h: 120, rot: 0, seats: 4 },
-      { id: `t${n++}`, kind: 'group', x: 860, y: 470, w: 130, h: 120, rot: 0, seats: 4 }
+      { id: 't1', kind: 'pair', x: 185, y: 205, w: 130, h: 50, rot: 0, seats: 2 },
+      { id: 't2', kind: 'pair', x: 395, y: 205, w: 130, h: 50, rot: 0, seats: 2 },
+      { id: 't3', kind: 'pair', x: 605, y: 205, w: 130, h: 50, rot: 0, seats: 2 },
+      { id: 't4', kind: 'single', x: 785, y: 205, w: 70, h: 50, rot: 0, seats: 1 },
+      { id: 't5', kind: 'pair', x: 185, y: 345, w: 130, h: 50, rot: 0, seats: 2 },
+      { id: 't6', kind: 'pair', x: 395, y: 345, w: 130, h: 50, rot: 0, seats: 2 },
+      { id: 't7', kind: 'single', x: 565, y: 345, w: 70, h: 50, rot: 0, seats: 1 },
+      { id: 't8', kind: 'group', x: 530, y: 558, w: 130, h: 120, rot: 0, seats: 4 },
+      { id: 't9', kind: 'group', x: 760, y: 558, w: 130, h: 120, rot: 0, seats: 4 }
     );
   }
 
-  return {
+  const room: RoomLayout = {
+    w: 1000,
+    h: 700,
+    tables,
+    fixtures: withTables
+      ? [
+          { id: 'f1', kind: 'board', x: 420, y: 12, w: 360, h: 18, rot: 0 },
+          { id: 'f2', kind: 'desk', x: 830, y: 108, w: 130, h: 60, rot: 0 },
+          { id: 'f3', kind: 'window', x: 0, y: 195, w: 180, h: 10, rot: 270 },
+          { id: 'f4', kind: 'window', x: 0, y: 425, w: 180, h: 10, rot: 270 },
+          { id: 'f5', kind: 'carpet', x: 155, y: 572, w: 220, h: 140, rot: 0 },
+          { id: 'f6', kind: 'bookshelf', x: 155, y: 676, w: 170, h: 32, rot: 180 },
+          { id: 'f7', kind: 'sink', x: 974, y: 275, w: 58, h: 44, rot: 90 },
+          { id: 'f8', kind: 'cabinet', x: 974, y: 455, w: 150, h: 42, rot: 90 },
+          { id: 'f9', kind: 'bin', x: 938, y: 190, w: 36, h: 36, rot: 0 },
+          { id: 'f10', kind: 'door', x: 915, y: 700, w: 68, h: 14, rot: 180 },
+        ]
+      : [{ id: 'f1', kind: 'board', x: 500, y: 12, w: 360, h: 18, rot: 0 }],
+  };
+
+  const relations: RelationRule[] = [
+    { a: 's2', b: 's6', kind: 'never' },
+    { a: 's4', b: 's12', kind: 'apart' },
+    { a: 's1', b: 's7', kind: 'good' },
+    { a: 's3', b: 's13', kind: 'together' },
+    { a: 's10', b: 's15', kind: 'good' },
+    { a: 's16', b: 's8', kind: 'together' },
+    { a: 's20', b: 's2', kind: 'apart' },
+  ];
+
+  const demoClass: SitzplanClass = {
     id: customId || genId('c'),
     name: customName,
     classLabel: isDemo ? 'Klasse 4b (Musterklasse)' : customName,
@@ -1508,32 +1531,30 @@ export function createDemoClass(
     authorId,
     authorName,
     updatedAt: Date.now(),
-    room: {
-      w: 1000,
-      h: 700,
-      tables,
-      fixtures: withTables
-        ? [
-            { id: 'f1', kind: 'board', x: 450, y: 22, w: 360, h: 18, rot: 0 },
-            { id: 'f2', kind: 'desk', x: 820, y: 80, w: 130, h: 60, rot: 0 },
-            { id: 'f3', kind: 'door', x: 960, y: 680, w: 64, h: 14, rot: 180 },
-            { id: 'f4', kind: 'window', x: 12, y: 350, w: 200, h: 10, rot: 270 },
-          ]
-        : [{ id: 'f1', kind: 'board', x: 500, y: 22, w: 360, h: 18, rot: 0 }],
-    },
+    room,
     students,
-    relations: [
-      { a: 's2', b: 's6', kind: 'never' },
-      { a: 's4', b: 's12', kind: 'apart' },
-      { a: 's1', b: 's7', kind: 'good' },
-      { a: 's3', b: 's13', kind: 'together' },
-      { a: 's10', b: 's15', kind: 'good' },
-      { a: 's16', b: 's8', kind: 'together' },
-      { a: 's20', b: 's2', kind: 'apart' },
-    ],
+    relations,
     plans: [],
     activePlanId: null,
   };
+
+  if (withTables && isDemo) {
+    const solved = solveSeatingPlan({ cls: demoClass, seed: 42, iterations: 3500 });
+    const planId = 'p1';
+    demoClass.plans = [
+      {
+        id: planId,
+        name: 'Variante A',
+        seed: 42,
+        assignment: solved.assignment,
+        locked: [],
+        createdAt: Date.now(),
+      },
+    ];
+    demoClass.activePlanId = planId;
+  }
+
+  return demoClass;
 }
 
 export function nextVariantName(plans: { name: string }[]): string {

@@ -16,20 +16,85 @@ interface Classroom3DViewProps {
 
 const SCALE = 0.01; // 100 px = 1 m
 
+function addLigneClaireEdges(mesh: THREE.Mesh, opacity = 0.28): void {
+  const edges = new THREE.EdgesGeometry(mesh.geometry, 25);
+  const line = new THREE.LineSegments(
+    edges,
+    new THREE.LineBasicMaterial({ color: '#091D2E', transparent: true, opacity })
+  );
+  mesh.add(line);
+}
+
 function makeBox(
   w: number,
   h: number,
   d: number,
   color: string,
-  roughness = 0.7,
-  metalness = 0
+  roughness = 0.72,
+  metalness = 0,
+  edgeOpacity = 0.26
 ): THREE.Mesh {
   const geo = new THREE.BoxGeometry(w, h, d);
   const mat = new THREE.MeshStandardMaterial({ color, roughness, metalness });
   const mesh = new THREE.Mesh(geo, mat);
   mesh.castShadow = true;
   mesh.receiveShadow = true;
+  if (edgeOpacity > 0) addLigneClaireEdges(mesh, edgeOpacity);
   return mesh;
+}
+
+function createMapleFloorTexture(u: number, d: number): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#F7EBD3';
+    ctx.fillRect(0, 0, 256, 256);
+    ctx.strokeStyle = '#E5D1A8';
+    ctx.lineWidth = 2;
+    for (let y = 0; y < 256; y += 32) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(256, y);
+      ctx.stroke();
+      const joint = (y * 3 + 48) % 256;
+      ctx.beginPath();
+      ctx.moveTo(joint, y);
+      ctx.lineTo(joint, y + 32);
+      ctx.stroke();
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(Math.max(1, u / 1.4), Math.max(1, d / 1.4));
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function makePlantPot3D(): THREE.Group {
+  const p = new THREE.Group();
+  const pot = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.06, 0.045, 0.1, 12),
+    new THREE.MeshStandardMaterial({ color: '#D17B56', roughness: 0.75 })
+  );
+  pot.position.y = 0.05;
+  pot.castShadow = true;
+  p.add(pot);
+  const foliageMat = new THREE.MeshStandardMaterial({ color: '#4D9B6A', roughness: 0.7 });
+  [
+    [0, 0.14, 0, 0.055],
+    [-0.045, 0.125, 0.02, 0.042],
+    [0.045, 0.12, -0.02, 0.044],
+    [0, 0.13, 0.045, 0.038],
+  ].forEach(([x, y, z, r]) => {
+    const leaf = new THREE.Mesh(new THREE.SphereGeometry(r, 10, 8), foliageMat);
+    leaf.position.set(x, y, z);
+    leaf.castShadow = true;
+    p.add(leaf);
+  });
+  return p;
 }
 
 function buildFixture3D(f: FixtureItem): THREE.Group {
@@ -42,93 +107,130 @@ function buildFixture3D(f: FixtureItem): THREE.Group {
 
   switch (f.kind) {
     case 'board': {
-      const frame = makeBox(w + 0.08, 1.24, 0.05, '#9aa0a3', 0.4, 0.5);
+      const frame = makeBox(w + 0.08, 1.24, 0.05, '#B88753', 0.55, 0.05);
       frame.position.set(0, 1.4, 0);
-      const surface = makeBox(w, 1.12, 0.02, '#1B4D3E', 0.95);
-      surface.position.set(0, 1.4, 0.03);
-      const tray = makeBox(w, 0.03, 0.1, '#9aa0a3', 0.4, 0.5);
+      const wingLeft = makeBox(w * 0.24, 1.12, 0.02, '#1B4D3E', 0.92);
+      wingLeft.position.set(-w * 0.36, 1.4, 0.03);
+      const wingRight = makeBox(w * 0.24, 1.12, 0.02, '#1B4D3E', 0.92);
+      wingRight.position.set(w * 0.36, 1.4, 0.03);
+      const smartCenter = makeBox(w * 0.46, 1.1, 0.025, '#F5FAFD', 0.35);
+      smartCenter.position.set(0, 1.4, 0.032);
+      const tray = makeBox(w, 0.035, 0.1, '#B88753', 0.55);
       tray.position.set(0, 0.82, 0.08);
-      const sponge = makeBox(0.12, 0.04, 0.06, '#F39200');
+      const sponge = makeBox(0.12, 0.04, 0.06, '#F7B945');
       sponge.position.set(-w * 0.3, 0.85, 0.08);
-      g.add(frame, surface, tray, sponge);
+      g.add(frame, wingLeft, wingRight, smartCenter, tray, sponge);
       [0.1, 0.16, 0.2].forEach((cx) => {
-        const chalk = makeBox(0.05, 0.012, 0.012, '#f5f5f0');
+        const chalk = makeBox(0.05, 0.012, 0.012, '#FFFFFF', 0.9, 0, 0.15);
         chalk.position.set(cx, 0.845, 0.09);
         g.add(chalk);
       });
       break;
     }
     case 'window': {
-      const frame = makeBox(w, 1.3, 0.08, '#f4f1ea');
+      const frame = makeBox(w, 1.35, 0.06, '#FFFFFF');
       frame.position.set(0, 1.55, 0);
       const glass = new THREE.Mesh(
-        new THREE.BoxGeometry(Math.max(0.1, w - 0.08), 1.2, 0.02),
+        new THREE.BoxGeometry(Math.max(0.1, w - 0.1), 1.24, 0.02),
         new THREE.MeshStandardMaterial({
-          color: '#cfe6f2',
-          roughness: 0.05,
-          transparent: true,
-          opacity: 0.55,
+          color: '#AEE1F7',
+          emissive: '#8CD4F2',
+          emissiveIntensity: 0.5,
+          roughness: 0.1,
         })
       );
-      glass.position.set(0, 1.55, 0.02);
-      const mullionV = makeBox(0.04, 1.2, 0.03, '#f4f1ea');
-      mullionV.position.set(0, 1.55, 0.04);
-      const mullionH = makeBox(Math.max(0.1, w - 0.08), 0.04, 0.03, '#f4f1ea');
-      mullionH.position.set(0, 1.55, 0.04);
-      const sill = makeBox(w, 0.04, 0.2, '#e8e2d6');
-      sill.position.set(0, 0.88, 0.1);
+      glass.position.set(0, 1.55, 0.032);
+      const mullionV = makeBox(0.04, 1.24, 0.025, '#FFFFFF');
+      mullionV.position.set(0, 1.55, 0.042);
+      const mullionH = makeBox(Math.max(0.1, w - 0.08), 0.04, 0.025, '#FFFFFF');
+      mullionH.position.set(0, 1.55, 0.042);
+      const sill = makeBox(w, 0.045, 0.22, '#F7EBD3');
+      sill.position.set(0, 0.88, 0.11);
       g.add(frame, glass, mullionV, mullionH, sill);
+      [-w * 0.28, w * 0.25].forEach((px) => {
+        const plant = makePlantPot3D();
+        plant.position.set(px, 0.9, 0.12);
+        g.add(plant);
+      });
       break;
     }
     case 'door': {
-      const frame = makeBox(w + 0.1, 2.08, 0.06, '#e8e2d6');
+      const frame = makeBox(w + 0.1, 2.08, 0.06, '#DCE4EA');
       frame.position.set(0, 1.02, 0);
-      const leaf = makeBox(Math.max(0.1, w - 0.04), 2, 0.04, '#a07a54', 0.6);
+      const leaf = makeBox(Math.max(0.1, w - 0.04), 2, 0.04, '#F4E2C1', 0.6);
       leaf.position.set(0, 1, 0.03);
-      const handle = makeBox(0.12, 0.025, 0.03, '#c9ccce', 0.3, 0.8);
+      const handle = makeBox(0.12, 0.025, 0.03, '#94A3B8', 0.3, 0.7);
       handle.position.set(w * 0.35, 1, 0.07);
       g.add(frame, leaf, handle);
       break;
     }
     case 'desk': {
-      const top = makeBox(w, 0.04, d, '#a8805a');
+      const top = makeBox(w, 0.04, d, '#F6E5C6');
       top.position.set(0, 0.74, 0);
-      const drawers = makeBox(0.38, 0.72, Math.max(0.1, d - 0.04), '#b99470');
+      const drawers = makeBox(0.38, 0.72, Math.max(0.1, d - 0.04), '#E8CFA2');
       drawers.position.set(-w / 2 + 0.2, 0.36, 0);
-      const book = makeBox(0.3, 0.04, 0.22, '#e9e4da');
-      book.position.set(w * 0.15, 0.78, 0);
-      g.add(top, drawers, book);
+      const laptopBase = makeBox(0.32, 0.015, 0.22, '#DCE4EA', 0.4, 0.3);
+      laptopBase.position.set(0, 0.768, 0.04);
+      const laptopScreen = makeBox(0.32, 0.2, 0.014, '#CBD5E1', 0.3, 0.2);
+      laptopScreen.position.set(0, 0.86, -0.06);
+      laptopScreen.rotation.x = 0.22;
+      const notebook = makeBox(0.22, 0.025, 0.28, '#FFFFFF');
+      notebook.position.set(w * 0.28, 0.77, 0);
+      const teacherChair = buildChair3D('#77B5A5');
+      teacherChair.position.set(0, 0, -d / 2 - 0.22);
+      teacherChair.rotation.y = Math.PI;
+      g.add(top, drawers, laptopBase, laptopScreen, notebook, teacherChair);
       [-1, 1].forEach((side) => {
-        const leg = makeBox(0.04, 0.72, 0.04, '#5d6366', 0.4, 0.6);
+        const leg = makeBox(0.04, 0.72, 0.04, '#5D6C78', 0.4, 0.5);
         leg.position.set(w / 2 - 0.04, 0.36, side * (d / 2 - 0.04));
         g.add(leg);
       });
       break;
     }
     case 'cabinet': {
-      const body = makeBox(w, 1.65, d, '#c8a274');
-      body.position.set(0, 0.825, 0);
+      const body = makeBox(w, 1.45, d, '#F2DDB8');
+      body.position.set(0, 0.725, 0);
       g.add(body);
       break;
     }
     case 'sink': {
-      const basin = makeBox(w, 0.85, d, '#f1f5f9', 0.3);
-      basin.position.set(0, 0.425, 0);
-      const tap = makeBox(0.04, 0.2, 0.08, '#94a3b8', 0.2, 0.8);
-      tap.position.set(0, 0.92, -d * 0.3);
-      g.add(basin, tap);
+      const cabinet = makeBox(w, 0.75, d, '#9BD4DF', 0.5);
+      cabinet.position.set(0, 0.375, 0);
+      const basin = makeBox(w * 0.9, 0.14, d * 0.85, '#FFFFFF', 0.25);
+      basin.position.set(0, 0.82, 0);
+      const tap = makeBox(0.04, 0.18, 0.08, '#94A3B8', 0.2, 0.8);
+      tap.position.set(0, 0.94, -d * 0.28);
+      g.add(cabinet, basin, tap);
       break;
     }
     case 'carpet': {
-      const rug = makeBox(w, 0.015, d, '#00A896', 0.95);
+      const rug = makeBox(w, 0.015, d, '#B7DDD2', 0.95);
       rug.position.set(0, 0.008, 0);
-      g.add(rug);
+      const rugInner = makeBox(Math.max(0.2, w - 0.24), 0.018, Math.max(0.2, d - 0.24), '#8BC7B6', 0.95, 0, 0);
+      rugInner.position.set(0, 0.009, 0);
+      g.add(rug, rugInner);
+      if (w >= 1.4 && d >= 1) {
+        [
+          [-w * 0.26, -d * 0.22, '#F7B945'],
+          [w * 0.26, -d * 0.2, '#3B9EC4'],
+          [-w * 0.22, d * 0.24, '#3B9EC4'],
+          [w * 0.24, d * 0.22, '#F7B945'],
+        ].forEach(([cx, cz, col]) => {
+          const cushion = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.18, 0.18, 0.07, 18),
+            new THREE.MeshStandardMaterial({ color: col as string, roughness: 0.85 })
+          );
+          cushion.position.set(cx as number, 0.048, cz as number);
+          cushion.castShadow = true;
+          g.add(cushion);
+        });
+      }
       break;
     }
     case 'bin': {
       const mesh = new THREE.Mesh(
         new THREE.CylinderGeometry(w / 2, w / 2.4, 0.4, 20, 1, true),
-        new THREE.MeshStandardMaterial({ color: '#0B7BA7', side: THREE.DoubleSide })
+        new THREE.MeshStandardMaterial({ color: '#3B9EC4', side: THREE.DoubleSide })
       );
       mesh.position.set(0, 0.2, 0);
       mesh.castShadow = true;
@@ -137,10 +239,10 @@ function buildFixture3D(f: FixtureItem): THREE.Group {
     }
     case 'stool': {
       const base = new THREE.Mesh(
-        new THREE.CylinderGeometry(w / 2, w / 2, 0.4, 20),
-        new THREE.MeshStandardMaterial({ color: '#d9a35f' })
+        new THREE.CylinderGeometry(w / 2, w / 2, 0.38, 20),
+        new THREE.MeshStandardMaterial({ color: '#F7B945', roughness: 0.75 })
       );
-      base.position.set(0, 0.2, 0);
+      base.position.set(0, 0.19, 0);
       base.castShadow = true;
       g.add(base);
       break;
@@ -148,44 +250,58 @@ function buildFixture3D(f: FixtureItem): THREE.Group {
     case 'readingTable': {
       const top = new THREE.Mesh(
         new THREE.CylinderGeometry(w / 2, w / 2, 0.04, 28),
-        new THREE.MeshStandardMaterial({ color: '#c8a274' })
+        new THREE.MeshStandardMaterial({ color: '#F6E5C6' })
       );
       top.position.set(0, 0.54, 0);
       top.castShadow = true;
       const post = new THREE.Mesh(
         new THREE.CylinderGeometry(0.03, 0.03, 0.52, 10),
-        new THREE.MeshStandardMaterial({ color: '#5d6366', metalness: 0.6 })
+        new THREE.MeshStandardMaterial({ color: '#5D6C78', metalness: 0.5 })
       );
       post.position.set(0, 0.27, 0);
       g.add(top, post);
       break;
     }
     case 'bookshelf': {
-      const body = makeBox(w, 1.5, d, '#9b7653');
-      body.position.set(0, 0.75, 0);
-      g.add(body);
-      const colors = ['#0B7BA7', '#00A896', '#F39200', '#5f8a76', '#7a5c8f'];
-      const cols = Math.max(2, Math.floor(w / 0.07) - 1);
-      [0.12, 0.6, 1.08].forEach((shelfY, si) => {
+      const back = makeBox(w, 0.92, 0.03, '#DFC398');
+      back.position.set(0, 0.46, -d / 2 + 0.015);
+      const topBoard = makeBox(w, 0.04, d, '#EDD6B0');
+      topBoard.position.set(0, 0.9, 0);
+      const midBoard = makeBox(w, 0.03, d, '#EDD6B0');
+      midBoard.position.set(0, 0.46, 0);
+      const botBoard = makeBox(w, 0.04, d, '#EDD6B0');
+      botBoard.position.set(0, 0.06, 0);
+      const sideL = makeBox(0.035, 0.92, d, '#EDD6B0');
+      sideL.position.set(-w / 2 + 0.018, 0.46, 0);
+      const sideR = makeBox(0.035, 0.92, d, '#EDD6B0');
+      sideR.position.set(w / 2 - 0.018, 0.46, 0);
+      g.add(back, topBoard, midBoard, botBoard, sideL, sideR);
+      const colors = ['#0B7BA7', '#4D9B6A', '#F7B945', '#D17B56', '#3B9EC4'];
+      const cols = Math.max(2, Math.floor((w - 0.1) / 0.065));
+      [0.08, 0.48].forEach((shelfY, si) => {
         for (let bi = 0; bi < cols; bi++) {
+          const bh = 0.25 + ((bi * 7 + si) % 3) * 0.03;
           const book = makeBox(
-            0.045,
-            0.25 + ((bi * 7 + si) % 3) * 0.03,
-            Math.max(0.08, d - 0.08),
-            colors[(bi + si * 2) % colors.length]
+            0.048,
+            bh,
+            Math.max(0.1, d - 0.07),
+            colors[(bi + si * 2) % colors.length],
+            0.7,
+            0,
+            0.22
           );
-          book.position.set(-w / 2 + 0.06 + bi * 0.06, shelfY + 0.15, 0.02);
+          book.position.set(-w / 2 + 0.07 + bi * 0.062, shelfY + bh / 2, 0.015);
           g.add(book);
         }
       });
       break;
     }
     case 'bench': {
-      const seat = makeBox(w, 0.12, d, '#a9705a', 0.9);
+      const seat = makeBox(w, 0.12, d, '#B7DDD2', 0.85);
       seat.position.set(0, 0.3, 0);
       g.add(seat);
       [-1, 1].forEach((side) => {
-        const leg = makeBox(0.06, 0.24, Math.max(0.08, d - 0.04), '#7a5440');
+        const leg = makeBox(0.06, 0.24, Math.max(0.08, d - 0.04), '#D5BA90');
         leg.position.set(side * (w / 2 - 0.05), 0.12, 0);
         g.add(leg);
       });
@@ -202,13 +318,13 @@ function buildTable3D(t: TableItem): THREE.Group {
   const w = t.w * SCALE;
   const d = t.h * SCALE;
 
-  const top = makeBox(w, 0.03, d, '#c8a274', 0.55);
+  const top = makeBox(w, 0.032, d, '#F6E5C6', 0.55);
   top.position.set(0, 0.74, 0);
-  const apron = makeBox(Math.max(0.1, w - 0.04), 0.02, Math.max(0.1, d - 0.04), '#e9e4da');
-  apron.position.set(0, 0.72, 0);
+  const apron = makeBox(Math.max(0.1, w - 0.04), 0.02, Math.max(0.1, d - 0.04), '#E5CDA2', 0.6, 0, 0.15);
+  apron.position.set(0, 0.716, 0);
   g.add(top, apron);
 
-  const legMat = new THREE.MeshStandardMaterial({ color: '#5d6366', metalness: 0.7, roughness: 0.35 });
+  const legMat = new THREE.MeshStandardMaterial({ color: '#5D6C78', metalness: 0.5, roughness: 0.4 });
   const legGeo = new THREE.CylinderGeometry(0.016, 0.016, 0.72, 8);
   [
     [-1, -1],
@@ -291,11 +407,11 @@ export const Classroom3DView: React.FC<Classroom3DViewProps> = ({
     const d = room.h * SCALE;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color('#F3EFE6');
-    scene.fog = new THREE.Fog('#F3EFE6', 14, 30);
+    scene.background = new THREE.Color('#FBF8F0');
+    scene.fog = new THREE.Fog('#FBF8F0', 18, 36);
 
     const camera = new THREE.PerspectiveCamera(
-      view === 'orbit' ? 50 : 65,
+      view === 'orbit' ? 48 : 65,
       Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight),
       0.05,
       100
@@ -309,12 +425,15 @@ export const Classroom3DView: React.FC<Classroom3DViewProps> = ({
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
 
-    // Lighting
-    const hemi = new THREE.HemisphereLight('#fff6e8', '#a8957a', 0.7);
+    // Bright Ligne-Claire Daylight Lighting (illuminates front & left walls warmly)
+    const ambient = new THREE.AmbientLight('#FFFFFF', 0.52);
+    scene.add(ambient);
+
+    const hemi = new THREE.HemisphereLight('#FFFDF8', '#EAD8B7', 0.72);
     scene.add(hemi);
 
-    const dir = new THREE.DirectionalLight('#fff1dc', 1.45);
-    dir.position.set(u + 3, 7, d * 0.3);
+    const dir = new THREE.DirectionalLight('#FFF6E0', 1.1);
+    dir.position.set(u * 0.25, 8.5, d * 0.85);
     dir.castShadow = true;
     dir.shadow.mapSize.set(1024, 1024);
     dir.shadow.camera.left = -12;
@@ -323,43 +442,48 @@ export const Classroom3DView: React.FC<Classroom3DViewProps> = ({
     dir.shadow.camera.bottom = -12;
     scene.add(dir);
 
-    // Floor & Grid
+    // Maple Plank Floor (contained strictly within room dimensions)
+    const floorTex = createMapleFloorTexture(u, d);
     const floor = new THREE.Mesh(
       new THREE.PlaneGeometry(u, d),
-      new THREE.MeshStandardMaterial({ color: '#d6c09b', roughness: 0.85 })
+      new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.88 })
     );
     floor.rotation.x = -Math.PI / 2;
     floor.position.set(u / 2, 0, d / 2);
     floor.receiveShadow = true;
     scene.add(floor);
 
-    const grid = new THREE.GridHelper(
-      Math.max(u, d),
-      Math.round(Math.max(u, d) / 0.5),
-      '#c4ac85',
-      '#c4ac85'
-    );
-    grid.position.set(u / 2, 0.002, d / 2);
-    scene.add(grid);
-
-    // Walls
+    // Walls with Ligne-Claire blue-grey architectural top cap
     const isFirstPerson = view !== 'orbit';
-    const frontWall = makeBox(u + 0.2, 3, 0.1, '#efe8da', 0.95);
-    frontWall.position.set(u / 2, 1.5, -0.05);
+    const frontWall = makeBox(u + 0.24, 2.7, 0.12, '#FFFDF7', 0.95, 0, 0.2);
+    frontWall.position.set(u / 2, 1.35, -0.06);
     frontWall.castShadow = false;
-    const leftWall = makeBox(0.1, 3, d, '#ebe3d3', 0.95);
-    leftWall.position.set(-0.05, 1.5, d / 2);
+    const leftWall = makeBox(0.12, 2.7, d, '#FBF8F0', 0.95, 0, 0.2);
+    leftWall.position.set(-0.06, 1.35, d / 2);
     leftWall.castShadow = false;
-    const rightWall = makeBox(0.1, isFirstPerson ? 3 : 1, d, '#ebe3d3', 0.95);
-    rightWall.position.set(u + 0.05, isFirstPerson ? 1.5 : 0.5, d / 2);
+    const rightWall = makeBox(0.12, isFirstPerson ? 2.7 : 0.45, d, '#FBF8F0', 0.95, 0, 0.22);
+    rightWall.position.set(u + 0.06, isFirstPerson ? 1.35 : 0.225, d / 2);
     rightWall.castShadow = false;
-    scene.add(frontWall, leftWall, rightWall);
+    const frontCap = makeBox(u + 0.24, 0.04, 0.14, '#DCE4EA', 0.9, 0, 0.35);
+    frontCap.position.set(u / 2, 2.72, -0.06);
+    const leftCap = makeBox(0.14, 0.04, d + 0.12, '#DCE4EA', 0.9, 0, 0.35);
+    leftCap.position.set(-0.06, 2.72, d / 2);
+    const rightCap = makeBox(0.14, 0.04, d + 0.12, '#DCE4EA', 0.9, 0, 0.35);
+    rightCap.position.set(u + 0.06, isFirstPerson ? 2.72 : 0.47, d / 2);
+    scene.add(frontWall, leftWall, rightWall, frontCap, leftCap, rightCap);
 
     if (isFirstPerson) {
-      const backWall = makeBox(u + 0.2, 3, 0.1, '#efe8da', 0.95);
-      backWall.position.set(u / 2, 1.5, d + 0.05);
+      const backWall = makeBox(u + 0.24, 2.7, 0.12, '#FFFDF7', 0.95, 0, 0.2);
+      backWall.position.set(u / 2, 1.35, d + 0.06);
       backWall.castShadow = false;
       scene.add(backWall);
+    } else {
+      const lowBackWall = makeBox(u + 0.24, 0.28, 0.12, '#FBF8F0', 0.95, 0, 0.22);
+      lowBackWall.position.set(u / 2, 0.14, d + 0.06);
+      lowBackWall.castShadow = false;
+      const lowBackCap = makeBox(u + 0.24, 0.04, 0.14, '#DCE4EA', 0.9, 0, 0.35);
+      lowBackCap.position.set(u / 2, 0.3, d + 0.06);
+      scene.add(lowBackWall, lowBackCap);
     }
 
     // Fixtures & Tables
@@ -372,7 +496,7 @@ export const Classroom3DView: React.FC<Classroom3DViewProps> = ({
       const studId = assignment[seat.id];
       const name = studId ? studentMap.get(studId) : undefined;
       const isFocused = seat.id === focusSeat;
-      const color = isFocused ? '#F39200' : name ? '#0B7BA7' : '#b5b5b5';
+      const color = isFocused ? '#F7B945' : name ? '#49A9CC' : '#BDDCE6';
       const chair = buildChair3D(color);
       const t = tableMap.get(seat.tableId);
       const rotY = t ? Math.atan2(seat.x - t.x, seat.y - t.y) : 0;
@@ -543,12 +667,13 @@ export const Classroom3DView: React.FC<Classroom3DViewProps> = ({
         dom.removeEventListener('pointercancel', onUp);
         dom.removeEventListener('wheel', onWheel);
       }
+      floorTex.dispose();
       renderer.dispose();
     };
   }, [room, assignment, view, focusSeat, graph, tableMap, studentMap]);
 
   return (
-    <div className="relative h-full w-full overflow-hidden rounded-2xl bg-[#F3EFE6] border border-hbs-slate-border">
+    <div className="relative h-full w-full overflow-hidden rounded-2xl bg-[#FBF8F0] border border-hbs-slate-border">
       <div
         ref={mountRef}
         className={`h-full w-full ${view !== 'orbit' ? 'cursor-grab active:cursor-grabbing' : ''}`}
